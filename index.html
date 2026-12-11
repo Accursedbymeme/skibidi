@@ -1,0 +1,2985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Timber & Ember — 3D Wilderness Survival</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #090d16;
+            user-select: none;
+        }
+        .font-display {
+            font-family: 'Cinzel', serif;
+        }
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            cursor: crosshair;
+        }
+        #avatar-preview-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            cursor: grab;
+        }
+        #avatar-preview-canvas:active {
+            cursor: grabbing;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+        }
+        .stat-bar-fill {
+            transition: width 0.2s ease-out;
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 14px rgba(245, 158, 11, 0.35); }
+            50% { box-shadow: 0 0 26px rgba(245, 158, 11, 0.75); }
+        }
+        .ember-glow {
+            animation: pulseGlow 2.4s infinite ease-in-out;
+        }
+        @keyframes bossPulse {
+            0%, 100% { box-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
+            50% { box-shadow: 0 0 32px rgba(56, 189, 248, 0.8); }
+        }
+        .boss-glow {
+            animation: bossPulse 1.8s infinite ease-in-out;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(245, 158, 11, 0.5);
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="text-slate-100 antialiased">
+
+    <!-- 3D Viewport -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Damage / Cold / Poison Vignette Overlay -->
+    <div id="screen-vignette" class="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300 opacity-0"
+         style="background: radial-gradient(circle, transparent 55%, rgba(220, 38, 38, 0.55) 100%);"></div>
+
+    <!-- Seeker Blindfold Overlay (Hide & Seek 15s Freeze) -->
+    <div id="seeker-blindfold" class="pointer-events-none fixed inset-0 z-30 hidden flex-col items-center justify-center bg-slate-950/98 backdrop-blur-xl text-center p-6">
+        <div class="text-5xl mb-3">🙈</div>
+        <h2 class="text-3xl font-display font-extrabold text-rose-400 tracking-wider">YOU ARE THE SEEKER</h2>
+        <p class="text-sm text-slate-300 mt-2">You are blinded and frozen while Hiders scatter!</p>
+        <div id="blindfold-countdown" class="text-6xl font-mono font-extrabold text-amber-300 mt-4">15</div>
+    </div>
+
+    <!-- Hide & Seek Dedicated HUD (Replaces Original Game UI in Hide & Seek) -->
+    <div id="hns-hud" class="pointer-events-none fixed inset-0 z-20 hidden flex-col justify-between p-4 sm:p-6">
+        <!-- Top Synced Timer & Status Banner -->
+        <div class="flex flex-col items-center gap-2 mx-auto w-full max-w-lg">
+            <div class="glass-panel rounded-2xl px-6 py-3 border border-cyan-400/50 shadow-2xl flex items-center justify-between w-full">
+                <div class="flex items-center gap-2">
+                    <span id="hns-role-badge" class="px-3 py-1 rounded-full text-xs font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                        🌲 HIDER
+                    </span>
+                    <span id="hns-hiders-left" class="text-xs font-bold text-slate-200">Hiders Left: 1</span>
+                </div>
+                <div class="text-right">
+                    <div id="hns-phase-label" class="text-[10px] uppercase tracking-widest font-bold text-amber-300">HIDING PHASE</div>
+                    <div id="hns-timer-value" class="font-mono text-2xl sm:text-3xl font-extrabold text-white">00:15</div>
+                </div>
+            </div>
+
+            <!-- "READY OR NOT" & Action Banner -->
+            <div id="hns-banner" class="hidden glass-panel rounded-2xl px-6 py-2.5 border border-rose-500/60 bg-rose-950/80 text-center shadow-2xl">
+                <span id="hns-banner-text" class="font-display text-xl sm:text-2xl font-extrabold tracking-widest text-rose-300">READY OR NOT</span>
+            </div>
+        </div>
+
+        <!-- Bottom Hint Pill -->
+        <div class="flex justify-center">
+            <div id="hns-controls-hint" class="glass-panel rounded-full px-5 py-2 text-xs font-semibold text-slate-200 border border-slate-700/80">
+                Hide inside oversized translucent bushes or behind boulders!
+            </div>
+        </div>
+    </div>
+
+    <!-- Hide & Seek Round Over Modal -->
+    <div id="hns-gameover-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-7 text-center border border-cyan-400/50 shadow-2xl">
+            <div id="hns-winner-icon" class="text-5xl mb-2">🏆</div>
+            <h2 id="hns-winner-title" class="text-3xl font-display font-extrabold text-amber-300">HIDERS WIN!</h2>
+            <p id="hns-winner-desc" class="text-xs text-slate-300 mt-2 mb-6">Time ran out and at least one hider stayed hidden!</p>
+
+            <div class="space-y-2.5">
+                <button id="btn-hns-continue" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-slate-950 font-extrabold text-sm shadow-lg cursor-pointer">
+                    ▶ Continue (Play Again)
+                </button>
+                <button id="btn-hns-change-mode" class="w-full py-3 rounded-2xl bg-indigo-600/90 hover:bg-indigo-500 text-white font-bold text-sm border border-indigo-400/40 cursor-pointer">
+                    🎮 Change Gamemodes
+                </button>
+                <button id="btn-hns-leave-title" class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border border-slate-700 cursor-pointer">
+                    🏠 Leave to Title Screen
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Shift-Lock Center Crosshair -->
+    <div id="shiftlock-crosshair" class="pointer-events-none fixed inset-0 z-20 hidden items-center justify-center">
+        <div class="relative flex items-center justify-center">
+            <div class="w-4 h-4 rounded-full border-2 border-cyan-300/80 shadow-[0_0_8px_rgba(34,211,238,0.85)]"></div>
+            <div class="w-1 h-1 rounded-full bg-white absolute"></div>
+        </div>
+    </div>
+
+    <!-- Campfire WASD Reignition QTE Overlay -->
+    <div id="campfire-qte-overlay" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm pointer-events-auto">
+        <div class="glass-panel rounded-3xl p-6 max-w-sm w-full text-center border border-amber-500/50 shadow-2xl">
+            <div class="text-3xl mb-1">🔥</div>
+            <h3 class="text-lg font-display font-extrabold text-amber-300">RELIGHT THE CAMPFIRE</h3>
+            <p class="text-xs text-slate-300 mt-1">Press the matching <strong class="text-white">WASD</strong> keys in order to spark the embers!</p>
+            <div id="qte-keys-row" class="flex items-center justify-center gap-2.5 my-5"></div>
+            <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden p-0.5 border border-slate-700">
+                <div id="qte-timer-bar" class="h-full bg-gradient-to-r from-amber-400 to-orange-500 rounded-full transition-all duration-75" style="width: 100%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-2.5">Press <strong class="text-slate-200">ESC</strong> to cancel</p>
+        </div>
+    </div>
+
+    <!-- Main HUD Overlay -->
+    <div id="hud-layer" class="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-5 hidden">
+        
+        <!-- Top Row: Survival Vitals (Left), Boss Banner (Center), Day/Night + Compact Resources & Craft (Right) -->
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            
+            <!-- Survival Vitals & Campfire Fuel Bar -->
+            <div class="glass-panel rounded-2xl p-3 sm:p-3.5 w-60 sm:w-64 space-y-2 pointer-events-auto">
+                <div class="flex items-center justify-between text-xs font-semibold tracking-wider uppercase text-slate-400">
+                    <span>Survivor Status</span>
+                    <span id="status-badge" class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Safe</span>
+                </div>
+
+                <!-- Player Nickname Row -->
+                <div class="flex items-center justify-between bg-slate-900/75 px-2.5 py-1.5 rounded-xl border border-slate-800/90 text-xs">
+                    <span class="text-slate-300 font-semibold truncate">🪪 <strong id="hud-nickname-display" class="text-cyan-300">Survivor</strong></span>
+                    <button id="btn-hud-edit-nickname" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-amber-300 border border-slate-700 cursor-pointer">
+                        Edit Name
+                    </button>
+                </div>
+
+                <!-- Health -->
+                <div>
+                    <div class="flex justify-between text-xs mb-0.5">
+                        <span class="font-medium text-rose-300 flex items-center gap-1">❤️ Health</span>
+                        <span id="val-health" class="font-bold text-slate-200">100 / 100</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-900/90 rounded-full overflow-hidden p-0.5">
+                        <div id="bar-health" class="stat-bar-fill h-full rounded-full bg-gradient-to-r from-rose-600 to-rose-400" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Hunger -->
+                <div>
+                    <div class="flex justify-between text-xs mb-0.5">
+                        <span class="font-medium text-amber-300 flex items-center gap-1">🍖 Hunger</span>
+                        <span id="val-hunger" class="font-bold text-slate-200">100%</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-900/90 rounded-full overflow-hidden p-0.5">
+                        <div id="bar-hunger" class="stat-bar-fill h-full rounded-full bg-gradient-to-r from-amber-600 to-amber-400" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Warmth -->
+                <div>
+                    <div class="flex justify-between text-xs mb-0.5">
+                        <span class="font-medium text-sky-300 flex items-center gap-1">🔥 Warmth</span>
+                        <span id="val-warmth" class="font-bold text-slate-200">100%</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-900/90 rounded-full overflow-hidden p-0.5">
+                        <div id="bar-warmth" class="stat-bar-fill h-full rounded-full bg-gradient-to-r from-sky-500 to-orange-400" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Stamina -->
+                <div>
+                    <div class="flex justify-between text-xs mb-0.5">
+                        <span class="font-medium text-emerald-300 flex items-center gap-1">⚡ Stamina</span>
+                        <span id="val-stamina" class="font-bold text-slate-200">100%</span>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-900/90 rounded-full overflow-hidden">
+                        <div id="bar-stamina" class="stat-bar-fill h-full rounded-full bg-emerald-400" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Campfire Wood Fuel Bar -->
+                <div class="pt-1 border-t border-slate-700/60">
+                    <div class="flex justify-between text-xs mb-0.5">
+                        <span id="label-campfire-fuel" class="font-medium text-orange-300 flex items-center gap-1">🪵 Campfire Fuel</span>
+                        <span id="val-campfire-fuel" class="font-bold text-slate-200">20 / 20 (300s)</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-900/90 rounded-full overflow-hidden p-0.5">
+                        <div id="bar-campfire-fuel" class="stat-bar-fill h-full rounded-full bg-gradient-to-r from-orange-600 via-amber-500 to-yellow-400" style="width: 100%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Center Boss Health Bar + Dynamic Toast / Event Banner -->
+            <div class="flex flex-col items-center gap-2 mx-auto max-w-md w-full">
+                <!-- Boss Health Bar (Visible when Phantom Leader is active) -->
+                <div id="boss-hud" class="hidden w-full glass-panel boss-glow rounded-2xl p-3 border border-cyan-400/50">
+                    <div class="flex items-center justify-between text-xs font-bold tracking-wider uppercase mb-1.5">
+                        <span class="text-cyan-300 flex items-center gap-1.5">👑 PHANTOM LEADER</span>
+                        <span id="boss-hp-text" class="text-slate-200">750 / 750</span>
+                    </div>
+                    <div class="w-full h-3 bg-slate-950 rounded-full overflow-hidden p-0.5 border border-cyan-500/30">
+                        <div id="boss-hp-bar" class="stat-bar-fill h-full rounded-full bg-gradient-to-r from-indigo-600 via-cyan-500 to-teal-300" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <div id="toast-banner" class="glass-panel rounded-full px-4 py-1.5 text-xs font-medium text-amber-200 opacity-0 transition-opacity duration-300 text-center shadow-lg">
+                    Gather wood & berries before nightfall!
+                </div>
+                <div id="interact-prompt" class="hidden glass-panel rounded-xl px-4 py-2 text-xs font-semibold text-white border border-amber-400/40 ember-glow">
+                    Press <span class="px-1.5 py-0.5 bg-amber-500 text-slate-950 rounded font-bold mx-1">E</span> or <span class="px-1.5 py-0.5 bg-slate-700 text-white rounded font-bold mx-1">Click</span> to Gather
+                </div>
+            </div>
+
+            <!-- Top-Right Compact Cluster: Day/Night + Compact Resources & Craft -->
+            <div class="flex flex-col items-end gap-2 pointer-events-auto">
+                <!-- Day / Night Clock -->
+                <div class="glass-panel rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
+                    <div id="time-icon" class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center text-lg">
+                        ☀️
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span id="day-counter" class="text-sm font-bold font-display text-white">Day 1</span>
+                            <span id="time-phase" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">Day</span>
+                            <span id="zone-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">🌲 Surface</span>
+                        </div>
+                        <div class="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+                            <span>Slain: <strong id="hud-kills" class="text-rose-400">0</strong></span>
+                            <span>•</span>
+                            <span id="clock-time">08:00</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Compact Resources + Craft Pill -->
+                <div class="glass-panel rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-xs">
+                    <div class="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/70" title="Wood">
+                        <span>🪵</span>
+                        <span id="inv-wood" class="font-bold text-amber-200">2</span>
+                    </div>
+                    <div class="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/70" title="Stone">
+                        <span>🪨</span>
+                        <span id="inv-stone" class="font-bold text-slate-200">1</span>
+                    </div>
+                    <div class="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/70" title="Shadow Essence">
+                        <span>🔮</span>
+                        <span id="inv-essence" class="font-bold text-purple-300">0</span>
+                    </div>
+                    <div class="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/70" title="Diamonds">
+                        <span>💎</span>
+                        <span id="inv-diamonds" class="font-bold text-cyan-300">0</span>
+                    </div>
+                    <button id="btn-toggle-craft" class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-[11px] shadow transition cursor-pointer flex items-center gap-1">
+                        <span>⚒️</span>
+                        <span>Craft [C]</span>
+                    </button>
+                </div>
+
+                <!-- Special Gear Status Pills (Diamond Bow Laser Cooldown & Diamond Armor Counter) -->
+                <div class="flex items-center gap-1.5">
+                    <div id="pill-diamond-laser" class="hidden glass-panel rounded-xl px-2.5 py-1 text-[11px] font-bold text-cyan-300 border border-cyan-400/40">
+                        💠 Bow Laser: <span id="val-diamond-laser">READY</span>
+                    </div>
+                    <div id="pill-diamond-armor" class="hidden glass-panel rounded-xl px-2.5 py-1 text-[11px] font-bold text-sky-300 border border-sky-400/40">
+                        💎 Shockwave: <span id="val-diamond-armor">0 / 25</span>
+                    </div>
+                </div>
+
+                <!-- Shift-Lock Indicator Pill -->
+                <button id="btn-shiftlock" class="glass-panel rounded-xl px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1.5 text-slate-300 hover:text-white border border-slate-700/70 transition cursor-pointer">
+                    <span id="shiftlock-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                    <span>Shift-Lock [Ctrl]: <strong id="shiftlock-label" class="text-slate-400">OFF</strong></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Bottom Row: Fortnite-Style 5-Slot Hotbar (Bottom-Left) -->
+        <div class="flex flex-col items-start justify-end w-full">
+            <div id="fortnite-hotbar" class="glass-panel rounded-2xl p-2 flex items-center gap-1.5 sm:gap-2 pointer-events-auto shadow-2xl border border-slate-700/80"></div>
+            <div class="text-[10px] text-slate-400 mt-1.5 hidden sm:flex items-center gap-3 bg-slate-950/60 px-3 py-0.5 rounded-full">
+                <span><strong class="text-slate-200">1-5 / Scroll</strong> Select Slot</span>
+                <span><strong class="text-slate-200">Click / E / F</strong> Use / Gather</span>
+                <span><strong class="text-cyan-300">Q</strong> Enter/Exit Cave</span>
+                <span><strong class="text-slate-200">Ctrl</strong> Shift-Lock</span>
+                <span><strong class="text-slate-200">C</strong> Craft</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Crafting & Arsenal Modal -->
+    <div id="craft-modal" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+        <div class="glass-panel rounded-3xl max-w-2xl w-full p-5 sm:p-6 border border-slate-700/80 shadow-2xl max-h-[88vh] flex flex-col">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                    <h2 class="text-xl font-display font-bold text-amber-300 flex items-center gap-2">
+                        ⚒️ Wilderness Forge & Arsenal
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-0.5">Craft melee & ranged weapons, armor, food, and camp defenses.</p>
+                </div>
+                <button id="btn-close-craft" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-bold cursor-pointer">
+                    ✕
+                </button>
+            </div>
+
+            <!-- Category Tabs -->
+            <div class="flex gap-2 mt-4 mb-3 overflow-x-auto pb-1">
+                <button data-tab="builds" class="craft-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500 text-slate-950 cursor-pointer whitespace-nowrap">
+                    🏕️ Builds & Food
+                </button>
+                <button data-tab="melee" class="craft-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">
+                    ⚔️ Melee Weapons
+                </button>
+                <button data-tab="ranged" class="craft-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">
+                    🏹 Ranged Weapons
+                </button>
+                <button data-tab="armor" class="craft-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">
+                    🛡️ Armor & Gear
+                </button>
+            </div>
+
+            <!-- Scrollable Recipe Grid -->
+            <div id="craft-recipes-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1 flex-1"></div>
+        </div>
+    </div>
+
+    <!-- Pause Menu Overlay -->
+    <div id="pause-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-7 text-center border border-slate-700/80 shadow-2xl space-y-3">
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-slate-800/90 border border-slate-700 flex items-center justify-center text-2xl">
+                ⏸️
+            </div>
+            <h2 class="text-2xl font-display font-extrabold text-white tracking-wide">GAME PAUSED</h2>
+            <p class="text-xs text-slate-400 pb-2">All entities and survival timers are frozen.</p>
+
+            <button id="btn-resume-game" class="w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition cursor-pointer shadow-lg shadow-emerald-500/20">
+                ▶ Resume Game [ESC]
+            </button>
+
+            <button id="btn-open-avatar" class="w-full py-3 rounded-2xl bg-indigo-600/90 hover:bg-indigo-500 text-white font-bold text-sm border border-indigo-400/40 transition cursor-pointer flex items-center justify-center gap-2">
+                <span>🧥</span>
+                <span>Avatar Customization</span>
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 font-extrabold">FREE</span>
+            </button>
+
+            <button id="btn-open-settings" class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border border-slate-700 transition cursor-pointer flex items-center justify-center gap-2">
+                <span>⚙️</span>
+                <span>Settings & Nickname</span>
+            </button>
+
+            <button id="btn-pause-craft" class="w-full py-2.5 rounded-2xl bg-slate-800/70 hover:bg-slate-700 text-slate-300 font-semibold text-xs border border-slate-700/70 transition cursor-pointer">
+                ⚒️ Open Crafting [C]
+            </button>
+
+            <div class="pt-2 border-t border-slate-800">
+                <button id="btn-leave-game" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-500 to-orange-600 hover:from-amber-300 hover:to-orange-500 text-slate-950 font-display font-extrabold text-base tracking-wider shadow-xl shadow-orange-600/35 transition transform hover:scale-[1.02] cursor-pointer">
+                    LEAVE THE GAME
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-6 border border-slate-700/80 shadow-2xl">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+                <h2 class="text-xl font-display font-bold text-white flex items-center gap-2">⚙️ Game Settings</h2>
+                <button id="btn-close-settings" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-bold cursor-pointer">✕</button>
+            </div>
+
+            <div class="space-y-4 my-5 text-xs">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">🪪 Survivor Nickname (Shown to Players)</label>
+                    <div class="flex gap-2">
+                        <input id="setting-nickname" type="text" maxlength="16" placeholder="Survivor..."
+                               class="flex-1 bg-slate-950/90 text-xs text-white px-3 py-2 rounded-xl border border-slate-700 focus:outline-none focus:border-cyan-400" />
+                        <button id="btn-save-nickname" class="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs cursor-pointer">
+                            Apply
+                        </button>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <span class="font-semibold text-slate-300">🔊 Sound Effects & Music Volume</span>
+                        <span id="setting-vol-val" class="font-bold text-amber-300">80%</span>
+                    </div>
+                    <input id="setting-vol" type="range" min="0" max="100" value="80" class="w-full accent-amber-500 cursor-pointer" />
+                </div>
+
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <span class="font-semibold text-slate-300">🖱️ Camera Sensitivity</span>
+                        <span id="setting-sens-val" class="font-bold text-cyan-300">1.0x</span>
+                    </div>
+                    <input id="setting-sens" type="range" min="30" max="220" value="100" class="w-full accent-cyan-400 cursor-pointer" />
+                </div>
+
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <span class="font-semibold text-slate-300">👁️ Field of View (FOV)</span>
+                        <span id="setting-fov-val" class="font-bold text-emerald-300">58°</span>
+                    </div>
+                    <input id="setting-fov" type="range" min="45" max="85" value="58" class="w-full accent-emerald-400 cursor-pointer" />
+                </div>
+
+                <div class="flex items-center justify-between bg-slate-900/80 p-3 rounded-xl border border-slate-800">
+                    <div>
+                        <div class="font-bold text-slate-200">🎯 Shift-Lock Camera</div>
+                        <div class="text-[11px] text-slate-400">Over-the-shoulder aiming mode</div>
+                    </div>
+                    <button id="btn-setting-shiftlock" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-cyan-300 border border-slate-700 cursor-pointer">Toggle</button>
+                </div>
+            </div>
+
+            <button id="btn-settings-done" class="w-full py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm cursor-pointer">
+                Save & Back to Pause Menu
+            </button>
+        </div>
+    </div>
+
+    <!-- Avatar Customization Modal (Left: Interactive 360° 3D Character | Right: Wardrobe) -->
+    <div id="avatar-modal" class="fixed inset-0 z-50 hidden items-center justify-between bg-slate-950/75 backdrop-blur-sm p-4 sm:p-6">
+        
+        <!-- Left Side: Interactive 360° 3D Character Turntable -->
+        <div class="hidden md:flex flex-col items-center justify-center w-[44%] h-[88vh] glass-panel rounded-3xl border border-indigo-400/30 shadow-2xl relative overflow-hidden p-4">
+            <div class="text-center z-10 pointer-events-none">
+                <span class="text-[11px] uppercase tracking-widest font-bold text-indigo-300 bg-indigo-500/20 px-3 py-1 rounded-full border border-indigo-400/30">
+                    360° Live Preview
+                </span>
+                <p class="text-xs text-slate-300 mt-1.5">Click & drag to spin your character around</p>
+            </div>
+
+            <div class="relative w-full flex-1 my-2 rounded-2xl overflow-hidden bg-gradient-to-b from-slate-900/60 via-slate-950/70 to-indigo-950/50 border border-slate-800/80">
+                <canvas id="avatar-preview-canvas"></canvas>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-center gap-2 z-10">
+                <button id="btn-rotate-left" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700 cursor-pointer">↺ Turn Left</button>
+                <button id="btn-reset-rot" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-indigo-300 border border-slate-700 cursor-pointer">Front View</button>
+                <button id="btn-rotate-right" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700 cursor-pointer">Turn Right ↻</button>
+                <button id="btn-reset-original-avatar" class="px-3.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-xs font-extrabold text-rose-300 border border-rose-400/40 cursor-pointer">
+                    ↺ Reset to Original
+                </button>
+            </div>
+        </div>
+
+        <!-- Right Side: Avatar Wardrobe Panel -->
+        <div class="glass-panel rounded-3xl w-full md:w-[53%] max-w-2xl ml-auto p-5 sm:p-6 border border-indigo-500/40 shadow-2xl h-[88vh] flex flex-col">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                    <h2 class="text-xl font-display font-bold text-indigo-300 flex items-center gap-2">
+                        🧥 Avatar Wardrobe <span class="text-xs font-sans px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">All Items Free</span>
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-0.5">Equip hats, accessories, outfits, pants, and haircuts—updates your 3D model live!</p>
+                </div>
+                <button id="btn-close-avatar" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-bold cursor-pointer">✕</button>
+            </div>
+
+            <!-- Wardrobe Category Tabs -->
+            <div id="avatar-tabs" class="flex gap-2 mt-4 mb-3 overflow-x-auto pb-1">
+                <button data-avatab="hats" class="ava-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500 text-white cursor-pointer whitespace-nowrap">🎩 Hats</button>
+                <button data-avatab="accessories" class="ava-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">🕶️ Accessories</button>
+                <button data-avatab="tops" class="ava-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">👕 Outfits</button>
+                <button data-avatab="bottoms" class="ava-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">👖 Pants</button>
+                <button data-avatab="haircuts" class="ava-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">✂️ Haircuts</button>
+                <button data-avatab="colors" class="ava-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap">🎨 Hair & Skin</button>
+            </div>
+
+            <!-- Items Grid -->
+            <div id="avatar-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 overflow-y-auto pr-1 flex-1"></div>
+
+            <div class="pt-3 mt-3 border-t border-slate-800 flex items-center justify-between gap-3">
+                <button id="btn-randomize-avatar" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-300 font-bold text-xs border border-slate-700 cursor-pointer">
+                    🎲 Randomize Look
+                </button>
+                <button id="btn-avatar-done" class="px-6 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-extrabold text-xs cursor-pointer">
+                    ✓ Done & Back
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameover-screen" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-7 text-center border border-rose-500/40 shadow-2xl">
+            <div class="text-4xl mb-2">💀</div>
+            <h2 class="text-3xl font-display font-extrabold text-rose-400">YOU PERISHED</h2>
+            <p id="death-reason" class="text-xs text-slate-300 mt-1.5">Slain by night monsters.</p>
+
+            <div class="grid grid-cols-2 gap-3 bg-slate-900/85 p-3.5 rounded-2xl border border-slate-800 my-4 text-xs">
+                <div>
+                    <div class="text-slate-400">Days Survived</div>
+                    <div id="final-days" class="text-xl font-extrabold text-amber-300">1</div>
+                </div>
+                <div>
+                    <div class="text-slate-400">Total Slain</div>
+                    <div id="final-kills" class="text-xl font-extrabold text-rose-400">0</div>
+                </div>
+            </div>
+
+            <div id="final-kill-breakdown" class="grid grid-cols-2 gap-1.5 text-[11px] text-left mb-5"></div>
+
+            <button id="btn-restart-game" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-extrabold text-sm shadow-lg cursor-pointer">
+                ↺ Survive Again
+            </button>
+        </div>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="start-screen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+        <div class="glass-panel rounded-3xl max-w-lg w-full p-8 text-center border border-amber-500/40 shadow-2xl">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-700 flex items-center justify-center text-3xl shadow-lg shadow-orange-600/30">
+                🔥
+            </div>
+            <h1 class="text-4xl font-display font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-orange-500 tracking-wide">
+                TIMBER & EMBER
+            </h1>
+            <p class="text-slate-300 mt-3 text-sm leading-relaxed">
+                Gather timber, stone, and wild berries by day. Keep your campfire blazing through the night, craft stronger gear, and defend your camp when shadow beasts emerge from the dark.
+            </p>
+
+            <div class="grid grid-cols-2 gap-3 text-left text-xs bg-slate-900/80 p-4 rounded-2xl border border-slate-800 my-6">
+                <div><span class="text-amber-400 font-bold">WASD / Arrows:</span> Move</div>
+                <div><span class="text-amber-400 font-bold">SHIFT / SPACE:</span> Sprint / Jump</div>
+                <div><span class="text-amber-400 font-bold">Click / E / F:</span> Attack / Gather</div>
+                <div><span class="text-cyan-400 font-bold">Q:</span> Enter / Exit Cave</div>
+                <div><span class="text-cyan-400 font-bold">CTRL:</span> Toggle Shift-Lock</div>
+                <div><span class="text-amber-400 font-bold">1 - 5 / Scroll:</span> Hotbar Slot</div>
+                <div><span class="text-amber-400 font-bold">C / ESC:</span> Craft / Pause</div>
+                <div><span class="text-amber-400 font-bold">Mouse Move:</span> Look Around</div>
+            </div>
+
+            <button id="btn-start-game" class="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-extrabold text-base tracking-wide shadow-xl shadow-orange-600/30 transition transform hover:scale-[1.02] cursor-pointer">
+                ENTER THE WILDERNESS
+            </button>
+        </div>
+
+        <!-- Bottom-Right Secret Code Input -->
+        <div class="fixed bottom-4 right-4 z-50 glass-panel rounded-2xl p-2.5 border border-slate-700/70 flex items-center gap-2 shadow-xl">
+            <input id="secret-code-input" type="text" placeholder="Secret code..." autocomplete="off"
+                   class="bg-slate-950/85 text-xs text-amber-200 placeholder-slate-500 px-3 py-1.5 rounded-xl border border-slate-700/80 focus:outline-none focus:border-amber-400 w-40" />
+            <button id="btn-redeem-code" class="px-3 py-1.5 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition cursor-pointer">
+                Redeem
+            </button>
+            <span id="godmode-title-badge" class="hidden text-[10px] font-extrabold px-2 py-1 rounded-lg bg-purple-500/25 text-purple-300 border border-purple-400/40">
+                ⚡ GODMODE
+            </span>
+        </div>
+    </div>
+
+    <!-- In-Game Nickname Change Modal -->
+    <div id="nickname-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-sm w-full p-6 text-center border border-cyan-500/40 shadow-2xl">
+            <div class="text-3xl mb-1">🪪</div>
+            <h2 class="text-xl font-display font-extrabold text-cyan-300">CHANGE NICKNAME</h2>
+            <p class="text-xs text-slate-400 mt-1 mb-4">Set your survivor name so other players can recognize you.</p>
+            <input id="nickname-modal-input" type="text" maxlength="16" placeholder="Enter nickname..."
+                   class="w-full bg-slate-950/90 text-sm text-white text-center font-bold px-4 py-3 rounded-2xl border border-cyan-400/50 focus:outline-none focus:border-cyan-300 mb-4" />
+            <div class="flex gap-2.5">
+                <button id="btn-cancel-nickname" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 cursor-pointer">
+                    Cancel
+                </button>
+                <button id="btn-confirm-nickname" class="flex-1 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs cursor-pointer">
+                    Save Name
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mode Selection Modal (Offline vs Online) -->
+    <div id="mode-select-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-lg w-full p-7 text-center border border-amber-500/40 shadow-2xl">
+            <h2 class="text-2xl sm:text-3xl font-display font-extrabold text-amber-300 tracking-wide">CHOOSE PLAY MODE</h2>
+            <p class="text-xs text-slate-400 mt-1 mb-6">Survive solo with custom difficulty or team up online with a 6-character room code.</p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left mb-6">
+                <!-- Offline Option -->
+                <button id="btn-choose-offline" class="group p-5 rounded-2xl bg-slate-900/90 hover:bg-amber-950/50 border border-slate-700 hover:border-amber-400 transition flex flex-col justify-between gap-4 cursor-pointer">
+                    <div>
+                        <div class="text-3xl mb-2">🏕️</div>
+                        <div class="text-lg font-display font-extrabold text-amber-300">OFFLINE</div>
+                        <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                            Single-player survival. Pick Easy, Normal, or Hard difficulty before entering.
+                        </p>
+                    </div>
+                    <div class="w-full py-2.5 rounded-xl bg-amber-500/20 group-hover:bg-amber-500 text-amber-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Select Difficulty →
+                    </div>
+                </button>
+
+                <!-- Online Option -->
+                <button id="btn-choose-online" class="group p-5 rounded-2xl bg-slate-900/90 hover:bg-cyan-950/50 border border-slate-700 hover:border-cyan-400 transition flex flex-col justify-between gap-4 cursor-pointer">
+                    <div>
+                        <div class="text-3xl mb-2">🌐</div>
+                        <div class="text-lg font-display font-extrabold text-cyan-300">ONLINE</div>
+                        <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                            Multiplayer co-op! Host a lobby with a 6-character code or join a friend's game.
+                        </p>
+                    </div>
+                    <div class="w-full py-2.5 rounded-xl bg-cyan-500/20 group-hover:bg-cyan-500 text-cyan-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Online Lobby →
+                    </div>
+                </button>
+            </div>
+
+            <button id="btn-mode-back-title" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold border border-slate-700 cursor-pointer">
+                ← Back to Title
+            </button>
+        </div>
+    </div>
+
+    <!-- Gamemode Selection Modal (Shown before Make/Join Game) -->
+    <div id="gamemode-select-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-xl w-full p-7 text-center border border-cyan-500/40 shadow-2xl">
+            <div class="text-3xl mb-1">🎮</div>
+            <h2 class="text-2xl sm:text-3xl font-display font-extrabold text-cyan-300 tracking-wide">SELECT GAMEMODE</h2>
+            <p class="text-xs text-slate-400 mt-1 mb-6">Pick a gamemode before creating or joining an online room.</p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left mb-6">
+                <!-- Classic Survival -->
+                <button data-gamemode="survival" class="gamemode-card-btn group p-5 rounded-2xl bg-slate-900/90 hover:bg-amber-950/50 border border-slate-700 hover:border-amber-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="text-3xl mb-2">🔥</div>
+                        <div class="text-lg font-display font-extrabold text-amber-300">CLASSIC SURVIVAL</div>
+                        <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                            Gather resources, build campfires, craft weapons, and survive the night together.
+                        </p>
+                    </div>
+                    <div class="w-full py-2.5 rounded-xl bg-amber-500/20 group-hover:bg-amber-500 text-amber-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Choose Survival →
+                    </div>
+                </button>
+
+                <!-- Hide & Seek -->
+                <button data-gamemode="hide_and_seek" class="gamemode-card-btn group p-5 rounded-2xl bg-slate-900/90 hover:bg-purple-950/50 border border-slate-700 hover:border-purple-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="text-3xl mb-2">🙈</div>
+                        <div class="text-lg font-display font-extrabold text-purple-300">HIDE & SEEK</div>
+                        <ul class="text-[11px] text-slate-300 mt-1.5 space-y-1">
+                            <li>• <strong class="text-purple-300">2.5x</strong> giant trees, boulders & ghostly bushes</li>
+                            <li>• 1 Seeker blinded & frozen for <strong class="text-amber-300">15s</strong></li>
+                            <li>• <strong class="text-cyan-300">280s</strong> hunt timer — tag all hiders to win!</li>
+                        </ul>
+                    </div>
+                    <div class="w-full py-2.5 rounded-xl bg-purple-500/20 group-hover:bg-purple-500 text-purple-300 group-hover:text-white text-center font-extrabold text-xs transition">
+                        Choose Hide & Seek →
+                    </div>
+                </button>
+            </div>
+
+            <button id="btn-gamemode-back-mode" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold border border-slate-700 cursor-pointer">
+                ← Back to Play Mode
+            </button>
+        </div>
+    </div>
+
+    <!-- Online Hub Modal (Make Game vs Join Game) -->
+    <div id="online-hub-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-lg w-full p-7 text-center border border-cyan-500/40 shadow-2xl">
+            <div class="flex items-center justify-center gap-2 mb-1">
+                <span class="text-2xl">🌐</span>
+                <span id="online-selected-gamemode-badge" class="text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-purple-500/20 text-purple-300 border border-purple-400/40">
+                    MODE: CLASSIC SURVIVAL
+                </span>
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-display font-extrabold text-cyan-300 tracking-wide">ONLINE MULTIPLAYER</h2>
+            <p class="text-xs text-slate-400 mt-1 mb-4">Set your survivor name, then host a new session or join using a 6-character code.</p>
+
+            <div class="mb-5 text-left">
+                <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Survivor Display Name</label>
+                <input id="online-player-name" type="text" maxlength="16" placeholder="Survivor..."
+                       class="w-full bg-slate-950/90 text-sm text-white px-3.5 py-2.5 rounded-xl border border-slate-700 focus:outline-none focus:border-cyan-400" />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left mb-6">
+                <button id="btn-make-game" class="group p-5 rounded-2xl bg-slate-900/90 hover:bg-emerald-950/50 border border-slate-700 hover:border-emerald-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="text-2xl mb-1.5">🔥</div>
+                        <div class="text-base font-display font-extrabold text-emerald-300">MAKE A GAME</div>
+                        <p class="text-[11px] text-slate-300 mt-1">Create a lobby with a 6-character code and manage joined survivors.</p>
+                    </div>
+                    <div class="w-full py-2 rounded-xl bg-emerald-500/20 group-hover:bg-emerald-500 text-emerald-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Host Lobby
+                    </div>
+                </button>
+
+                <button id="btn-open-join-prompt" class="group p-5 rounded-2xl bg-slate-900/90 hover:bg-indigo-950/50 border border-slate-700 hover:border-indigo-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="text-2xl mb-1.5">🔑</div>
+                        <div class="text-base font-display font-extrabold text-indigo-300">JOIN A GAME</div>
+                        <p class="text-[11px] text-slate-300 mt-1">Enter a 6-character game code from your host to join their camp.</p>
+                    </div>
+                    <div class="w-full py-2 rounded-xl bg-indigo-500/20 group-hover:bg-indigo-500 text-indigo-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Enter Code
+                    </div>
+                </button>
+            </div>
+
+            <button id="btn-online-back-mode" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold border border-slate-700 cursor-pointer">
+                ← Change Gamemode
+            </button>
+        </div>
+    </div>
+
+    <!-- Join Game Code Prompt Modal -->
+    <div id="join-code-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-7 text-center border border-indigo-500/40 shadow-2xl">
+            <div class="text-3xl mb-1">🔑</div>
+            <h2 class="text-2xl font-display font-extrabold text-indigo-300">ENTER GAME CODE</h2>
+            <p class="text-xs text-slate-400 mt-1 mb-5">Type the 6-character code of the game you want to join.</p>
+
+            <input id="join-code-input" type="text" maxlength="6" placeholder="A1B2C3" autocomplete="off"
+                   class="w-full text-center tracking-[0.35em] uppercase font-mono text-2xl font-extrabold bg-slate-950/90 text-cyan-300 placeholder-slate-600 px-4 py-3.5 rounded-2xl border border-indigo-400/50 focus:outline-none focus:border-cyan-400 mb-3" />
+            <p id="join-error-msg" class="hidden text-xs text-rose-400 font-semibold mb-3"></p>
+
+            <div class="flex gap-3">
+                <button id="btn-cancel-join" class="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 cursor-pointer">
+                    Cancel
+                </button>
+                <button id="btn-submit-join" class="flex-1 py-3 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white font-extrabold text-xs shadow-lg shadow-indigo-500/25 cursor-pointer">
+                    Join Lobby
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Online Lobby Room Modal (Host & Joined Players View) -->
+    <div id="lobby-room-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-lg w-full p-7 text-center border border-cyan-500/40 shadow-2xl">
+            <div class="flex items-center justify-between mb-2">
+                <span id="lobby-role-badge" class="text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                    👑 Lobby Host
+                </span>
+                <span id="lobby-status-text" class="text-xs text-slate-400">Waiting for host to start...</span>
+            </div>
+
+            <div class="bg-slate-950/90 rounded-2xl p-4 border border-cyan-400/30 my-3">
+                <div class="text-[11px] uppercase tracking-widest text-slate-400 font-bold">6-Character Game Code</div>
+                <div class="flex items-center justify-center gap-3 mt-1">
+                    <span id="lobby-room-code" class="font-mono text-3xl sm:text-4xl font-extrabold tracking-[0.28em] text-cyan-300">------</span>
+                    <button id="btn-copy-room-code" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700 cursor-pointer">
+                        📋 Copy
+                    </button>
+                </div>
+            </div>
+
+            <div class="text-left my-4">
+                <div class="flex items-center justify-between text-xs font-bold text-slate-300 mb-2">
+                    <span>Joined Survivors</span>
+                    <span id="lobby-player-count" class="text-cyan-300">1 Player</span>
+                </div>
+                <div id="lobby-players-list" class="space-y-2 max-h-44 overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- Host Controls (Start Game & Disband Game) -->
+            <div id="lobby-host-controls" class="flex gap-3 pt-2">
+                <button id="btn-disband-game" class="flex-1 py-3.5 rounded-2xl bg-rose-600/90 hover:bg-rose-500 text-white font-extrabold text-xs tracking-wide shadow-lg shadow-rose-600/25 cursor-pointer">
+                    🗑️ Disband Game
+                </button>
+                <button id="btn-lobby-start-game" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-slate-950 font-extrabold text-xs tracking-wide shadow-lg shadow-emerald-500/25 cursor-pointer">
+                    ▶ Start Game
+                </button>
+            </div>
+
+            <!-- Guest Controls (Leave Lobby) -->
+            <div id="lobby-guest-controls" class="hidden pt-2">
+                <button id="btn-leave-lobby" class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 cursor-pointer">
+                    ← Leave Lobby
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Difficulty Selection Modal -->
+    <div id="difficulty-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass-panel rounded-3xl max-w-xl w-full p-7 text-center border border-amber-500/40 shadow-2xl">
+            <h2 class="text-2xl sm:text-3xl font-display font-extrabold text-amber-300 tracking-wide">SELECT DIFFICULTY</h2>
+            <p class="text-xs text-slate-400 mt-1 mb-5">Choose your survival challenge before entering the wilderness.</p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left mb-5">
+                <!-- Easy -->
+                <button data-diff="easy" class="diff-select-btn group p-4 rounded-2xl bg-slate-900/90 hover:bg-emerald-950/60 border border-slate-700 hover:border-emerald-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-lg">🌿</span>
+                            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">RELAXED</span>
+                        </div>
+                        <div class="text-base font-display font-extrabold text-emerald-300">EASY</div>
+                        <ul class="text-[11px] text-slate-300 mt-2 space-y-1">
+                            <li>• <strong class="text-emerald-300">-20%</strong> monster damage</li>
+                            <li>• Standard resource drops</li>
+                            <li>• Standard spawn rates</li>
+                        </ul>
+                    </div>
+                    <div class="w-full py-2 rounded-xl bg-emerald-500/20 group-hover:bg-emerald-500 text-emerald-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Play Easy
+                    </div>
+                </button>
+
+                <!-- Normal -->
+                <button data-diff="normal" class="diff-select-btn group p-4 rounded-2xl bg-slate-900/90 hover:bg-amber-950/60 border border-slate-700 hover:border-amber-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-lg">🔥</span>
+                            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">DEFAULT</span>
+                        </div>
+                        <div class="text-base font-display font-extrabold text-amber-300">NORMAL</div>
+                        <ul class="text-[11px] text-slate-300 mt-2 space-y-1">
+                            <li>• No changed effects</li>
+                            <li>• Balanced combat & drops</li>
+                            <li>• Intended survival pace</li>
+                        </ul>
+                    </div>
+                    <div class="w-full py-2 rounded-xl bg-amber-500/20 group-hover:bg-amber-500 text-amber-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Play Normal
+                    </div>
+                </button>
+
+                <!-- Hard -->
+                <button data-diff="hard" class="diff-select-btn group p-4 rounded-2xl bg-slate-900/90 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-400 transition flex flex-col justify-between gap-3 cursor-pointer">
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-lg">💀</span>
+                            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">BRUTAL</span>
+                        </div>
+                        <div class="text-base font-display font-extrabold text-rose-400">HARD</div>
+                        <ul class="text-[11px] text-slate-300 mt-2 space-y-1">
+                            <li>• <strong class="text-rose-300">+25%</strong> monster spawn rate</li>
+                            <li>• <strong class="text-rose-300">-1</strong> minable drop amount</li>
+                            <li>• Phantom Leader: <strong class="text-cyan-300">-20%</strong> cooldowns & <strong class="text-emerald-300">-50%</strong> ability DMG</li>
+                        </ul>
+                    </div>
+                    <div class="w-full py-2 rounded-xl bg-rose-500/20 group-hover:bg-rose-500 text-rose-300 group-hover:text-slate-950 text-center font-extrabold text-xs transition">
+                        Play Hard
+                    </div>
+                </button>
+            </div>
+
+            <button id="btn-back-to-title" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold border border-slate-700 cursor-pointer">
+                ← Back to Mode Select
+            </button>
+        </div>
+    </div>
+
+    <!-- Godmode Command Console Overlay -->
+    <div id="command-console-overlay" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 hidden w-full max-w-md px-4">
+        <div class="glass-panel rounded-2xl p-3 border border-purple-400/50 shadow-2xl">
+            <div class="flex items-center justify-between text-[11px] text-purple-300 font-bold mb-1.5 px-1">
+                <span>⚡ GODMODE CONSOLE</span>
+                <span class="text-slate-400 font-normal">Press Enter to run • Esc to close</span>
+            </div>
+            <input id="command-console-input" type="text" placeholder="e.g. /spawn phantom_leader  or  /day 5" autocomplete="off"
+                   class="w-full bg-slate-950/90 text-xs text-white placeholder-slate-500 px-3.5 py-2.5 rounded-xl border border-purple-500/40 focus:outline-none focus:border-purple-300 font-mono" />
+            <div class="text-[10px] text-slate-400 mt-1.5 px-1 leading-relaxed">
+                Commands: <code class="text-amber-300">/spawn &lt;stalker|crawler|wraith|behemoth|phantom_leader|cave_golem|crystal_bat&gt;</code> • <code class="text-cyan-300">/day &lt;number&gt;</code> • <code class="text-emerald-300">/night</code> • <code class="text-rose-300">/killall</code> • <code class="text-purple-300">/godmode</code> • <code class="text-slate-300">/ungodmode</code>
+            </div>
+        </div>
+    </div>
+
+    <!-- Three.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <!-- Firebase Realtime Multiplayer Sync -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' && __app_id ? String(__app_id) : 'timber-and-ember-default';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let bcChannel = null;
+
+        try {
+            if (typeof BroadcastChannel !== 'undefined') {
+                bcChannel = new BroadcastChannel('timber_and_ember_lobbies_' + appId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+            }
+        } catch (e) {}
+
+        async function ensureFirebaseAuth() {
+            if (currentUser && db) return currentUser;
+            if (typeof __firebase_config === 'undefined' || !__firebase_config) return null;
+            try {
+                if (!db) {
+                    const firebaseConfig = typeof __firebase_config === 'string'
+                        ? JSON.parse(__firebase_config)
+                        : __firebase_config;
+                    const app = initializeApp(firebaseConfig);
+                    auth = getAuth(app);
+                    db = getFirestore(app);
+                }
+                if (auth.currentUser) {
+                    currentUser = auth.currentUser;
+                    return currentUser;
+                }
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    try {
+                        const cred = await signInWithCustomToken(auth, __initial_auth_token);
+                        currentUser = cred.user;
+                        return currentUser;
+                    } catch (tokenErr) {
+                        const anonCred = await signInAnonymously(auth);
+                        currentUser = anonCred.user;
+                        return currentUser;
+                    }
+                } else {
+                    const cred = await signInAnonymously(auth);
+                    currentUser = cred.user;
+                    return currentUser;
+                }
+            } catch (err) {
+                return null;
+            }
+        }
+
+        function generateSixCharCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 6; i++) {
+                code += chars[Math.floor(Math.random() * chars.length)];
+            }
+            return code;
+        }
+
+        const localFallbackRooms = {};
+
+        window.onlineLobbySystem = {
+            unsubscribeRoom: null,
+            syncInterval: null,
+            roomCode: null,
+            isHost: false,
+            localPlayerId: null,
+            localPlayerName: 'Survivor',
+            remoteAvatars: {},
+            usingCloud: false,
+
+            getRoomDocRef(code) {
+                return doc(db, 'artifacts', appId, 'public', 'data', 'game_lobbies', code);
+            },
+
+            initBroadcastListener() {
+                if (!bcChannel || this._bcBound) return;
+                this._bcBound = true;
+                bcChannel.onmessage = (ev) => {
+                    const msg = ev.data || {};
+                    if (!msg.code) return;
+
+                    if (msg.type === 'QUERY_ROOM' && this.isHost && this.roomCode === msg.code && localFallbackRooms[msg.code]) {
+                        bcChannel.postMessage({
+                            type: 'ROOM_STATE',
+                            code: msg.code,
+                            room: localFallbackRooms[msg.code]
+                        });
+                    } else if (msg.type === 'JOIN_REQUEST' && this.isHost && this.roomCode === msg.code && localFallbackRooms[msg.code]) {
+                        const room = localFallbackRooms[msg.code];
+                        if (room.status !== 'disbanded') {
+                            room.players[msg.player.uid] = msg.player;
+                            window.renderLobbyUI(room);
+                            bcChannel.postMessage({ type: 'ROOM_STATE', code: msg.code, room });
+                        }
+                    } else if (msg.type === 'PLAYER_SYNC' && this.roomCode === msg.code && localFallbackRooms[msg.code]) {
+                        const room = localFallbackRooms[msg.code];
+                        if (room.players && msg.player && msg.player.uid !== this.localPlayerId) {
+                            room.players[msg.player.uid] = msg.player;
+                            if (window.syncRemotePlayersToScene) {
+                                window.syncRemotePlayersToScene(room.players, this.localPlayerId);
+                            }
+                        }
+                    } else if (msg.type === 'LEAVE_LOBBY' && this.isHost && this.roomCode === msg.code && localFallbackRooms[msg.code]) {
+                        const room = localFallbackRooms[msg.code];
+                        if (room.players && msg.uid) {
+                            delete room.players[msg.uid];
+                            window.renderLobbyUI(room);
+                            bcChannel.postMessage({ type: 'ROOM_STATE', code: msg.code, room });
+                        }
+                    } else if (msg.type === 'ROOM_STATE' && this.roomCode === msg.code && !this.usingCloud) {
+                        localFallbackRooms[msg.code] = msg.room;
+                        window.renderLobbyUI(msg.room);
+                        if (msg.room.status === 'started' && window.onOnlineSessionStarted) {
+                            window.onOnlineSessionStarted(msg.room);
+                        }
+                        if (msg.room.status === 'waiting' && state.gameMode === 'hide_and_seek' && state.started) {
+                            window.resetHideAndSeekToLobby(msg.room);
+                        }
+                        if (msg.room.hnsState && window.syncHideAndSeekState) {
+                            window.syncHideAndSeekState(msg.room);
+                        }
+                        if (window.syncRemotePlayersToScene) {
+                            window.syncRemotePlayersToScene(msg.room.players || {}, this.localPlayerId);
+                        }
+                    } else if (msg.type === 'DISBANDED' && this.roomCode === msg.code && !this.usingCloud) {
+                        this.handleDisbanded('The host disbanded the game lobby.');
+                    }
+                };
+            },
+
+            async createLobby(playerName) {
+                this.initBroadcastListener();
+                const user = await ensureFirebaseAuth();
+                this.localPlayerName = (playerName || 'Survivor').trim() || 'Survivor';
+                const tabSuffix = Math.random().toString(36).slice(2, 7);
+                this.localPlayerId = (user ? user.uid : 'guest') + '_' + tabSuffix;
+                const code = generateSixCharCode();
+                this.roomCode = code;
+                this.isHost = true;
+
+                const initialPlayers = {
+                    [this.localPlayerId]: {
+                        uid: this.localPlayerId,
+                        name: this.localPlayerName,
+                        isHost: true,
+                        x: 0,
+                        y: 0,
+                        z: 4,
+                        rotY: Math.PI,
+                        updatedAt: Date.now()
+                    }
+                };
+
+                const roomPayload = {
+                    code,
+                    hostId: this.localPlayerId,
+                    gameMode: state.gameMode || 'survival',
+                    worldSeed: Math.floor(Math.random() * 2147483646) + 1,
+                    status: 'waiting',
+                    players: initialPlayers,
+                    createdAt: Date.now()
+                };
+
+                state.worldSeed = roomPayload.worldSeed;
+
+                if (db && user) {
+                    try {
+                        const roomRef = this.getRoomDocRef(code);
+                        await setDoc(roomRef, roomPayload);
+                        this.usingCloud = true;
+                        this.subscribeToRoom(code);
+                        this.startPositionSync();
+                        window.renderLobbyUI(roomPayload);
+                        return roomPayload;
+                    } catch (err) {
+                        this.usingCloud = false;
+                    }
+                }
+
+                localFallbackRooms[code] = roomPayload;
+                this.usingCloud = false;
+                this.startPositionSync();
+                window.renderLobbyUI(roomPayload);
+                return roomPayload;
+            },
+
+            async joinLobby(rawCode, playerName) {
+                this.initBroadcastListener();
+                const code = (rawCode || '').trim().toUpperCase();
+                if (code.length !== 6) {
+                    throw new Error('Please enter a valid 6-character game code.');
+                }
+
+                const user = await ensureFirebaseAuth();
+                this.localPlayerName = (playerName || 'Survivor').trim() || 'Survivor';
+                const tabSuffix = Math.random().toString(36).slice(2, 7);
+                this.localPlayerId = (user ? user.uid : 'guest') + '_' + tabSuffix;
+
+                const playerRecord = {
+                    uid: this.localPlayerId,
+                    name: this.localPlayerName,
+                    isHost: false,
+                    x: 0,
+                    y: 0,
+                    z: 4,
+                    rotY: Math.PI,
+                    updatedAt: Date.now()
+                };
+
+                if (db && user) {
+                    try {
+                        const roomRef = this.getRoomDocRef(code);
+                        const snap = await getDoc(roomRef);
+                        if (snap.exists()) {
+                            const data = snap.data();
+                            if (data.status === 'disbanded') {
+                                throw new Error('That lobby has already been disbanded.');
+                            }
+                            this.roomCode = code;
+                            this.isHost = data.hostId === this.localPlayerId;
+                            this.usingCloud = true;
+                            if (data.gameMode) {
+                                state.gameMode = data.gameMode;
+                            }
+                            if (data.worldSeed) {
+                                state.worldSeed = data.worldSeed;
+                            }
+
+                            await updateDoc(roomRef, {
+                                [`players.${this.localPlayerId}`]: playerRecord
+                            });
+
+                            this.subscribeToRoom(code);
+                            this.startPositionSync();
+                            return data;
+                        }
+                    } catch (err) {
+                        if (err && err.message && err.message.includes('disbanded')) {
+                            throw err;
+                        }
+                    }
+                }
+
+                // Fallback cross-tab room discovery via BroadcastChannel
+                let foundRoom = localFallbackRooms[code] || null;
+                if (!foundRoom && bcChannel) {
+                    foundRoom = await new Promise((resolve) => {
+                        let resolved = false;
+                        const handler = (ev) => {
+                            const msg = ev.data || {};
+                            if (msg.type === 'ROOM_STATE' && msg.code === code && msg.room && !resolved) {
+                                resolved = true;
+                                bcChannel.removeEventListener('message', handler);
+                                resolve(msg.room);
+                            }
+                        };
+                        bcChannel.addEventListener('message', handler);
+                        bcChannel.postMessage({ type: 'QUERY_ROOM', code });
+                        setTimeout(() => {
+                            if (!resolved) {
+                                resolved = true;
+                                bcChannel.removeEventListener('message', handler);
+                                resolve(null);
+                            }
+                        }, 600);
+                    });
+                }
+
+                if (!foundRoom || foundRoom.status === 'disbanded') {
+                    throw new Error('Room not found. Double-check the 6-character code.');
+                }
+
+                this.roomCode = code;
+                this.isHost = false;
+                this.usingCloud = false;
+                if (foundRoom.gameMode) {
+                    state.gameMode = foundRoom.gameMode;
+                }
+                if (foundRoom.worldSeed) {
+                    state.worldSeed = foundRoom.worldSeed;
+                }
+                foundRoom.players[this.localPlayerId] = playerRecord;
+                localFallbackRooms[code] = foundRoom;
+
+                if (bcChannel) {
+                    bcChannel.postMessage({
+                        type: 'JOIN_REQUEST',
+                        code,
+                        player: playerRecord
+                    });
+                }
+
+                this.startPositionSync();
+                window.renderLobbyUI(foundRoom);
+                return foundRoom;
+            },
+
+            subscribeToRoom(code) {
+                if (this.unsubscribeRoom) {
+                    this.unsubscribeRoom();
+                    this.unsubscribeRoom = null;
+                }
+                if (!db) return;
+                const roomRef = this.getRoomDocRef(code);
+                this.unsubscribeRoom = onSnapshot(roomRef, (snap) => {
+                    if (!snap.exists()) {
+                        this.handleDisbanded('The host disbanded the game lobby.');
+                        return;
+                    }
+                    const data = snap.data();
+                    if (data.status === 'disbanded') {
+                        this.handleDisbanded('The host disbanded the game lobby.');
+                        return;
+                    }
+
+                    window.renderLobbyUI(data);
+
+                    if (data.gameMode) {
+                        state.gameMode = data.gameMode;
+                    }
+                    if (data.worldSeed) {
+                        state.worldSeed = data.worldSeed;
+                    }
+
+                    if (data.status === 'started' && window.onOnlineSessionStarted) {
+                        window.onOnlineSessionStarted(data);
+                    }
+                    if (data.status === 'waiting' && state.gameMode === 'hide_and_seek' && state.started) {
+                        window.resetHideAndSeekToLobby(data);
+                    }
+                    if (data.hnsState && window.syncHideAndSeekState) {
+                        window.syncHideAndSeekState(data);
+                    }
+                    if (window.syncRemotePlayersToScene) {
+                        window.syncRemotePlayersToScene(data.players || {}, this.localPlayerId);
+                    }
+                }, () => {
+                    this.usingCloud = false;
+                });
+            },
+
+            async startGame() {
+                if (!this.roomCode || !this.isHost) return;
+                const roomPlayers = (localFallbackRooms[this.roomCode] && localFallbackRooms[this.roomCode].players) || {};
+                const playerIds = Object.keys(roomPlayers);
+                if (!playerIds.includes(this.localPlayerId)) {
+                    playerIds.push(this.localPlayerId);
+                }
+
+                let hnsState = null;
+                if (state.gameMode === 'hide_and_seek') {
+                    const seekerId = playerIds[Math.floor(Math.random() * playerIds.length)] || this.localPlayerId;
+                    hnsState = {
+                        phase: 'hiding',
+                        seekerId,
+                        foundIds: [],
+                        phaseEndsAt: Date.now() + 15000,
+                        winner: null
+                    };
+                }
+
+                if (this.usingCloud && db) {
+                    try {
+                        const roomRef = this.getRoomDocRef(this.roomCode);
+                        const snap = await getDoc(roomRef);
+                        if (snap.exists()) {
+                            const cloudPlayers = Object.keys(snap.data().players || {});
+                            if (state.gameMode === 'hide_and_seek' && cloudPlayers.length > 0) {
+                                const seekerId = cloudPlayers[Math.floor(Math.random() * cloudPlayers.length)];
+                                hnsState = {
+                                    phase: 'hiding',
+                                    seekerId,
+                                    foundIds: [],
+                                    phaseEndsAt: Date.now() + 15000,
+                                    winner: null
+                                };
+                            }
+                        }
+                        await updateDoc(roomRef, {
+                            status: 'started',
+                            gameMode: state.gameMode,
+                            worldSeed: state.worldSeed,
+                            hnsState
+                        });
+                    } catch (e) {}
+                }
+
+                if (localFallbackRooms[this.roomCode]) {
+                    localFallbackRooms[this.roomCode].status = 'started';
+                    localFallbackRooms[this.roomCode].gameMode = state.gameMode;
+                    localFallbackRooms[this.roomCode].worldSeed = state.worldSeed;
+                    localFallbackRooms[this.roomCode].hnsState = hnsState;
+                    if (bcChannel) {
+                        bcChannel.postMessage({
+                            type: 'ROOM_STATE',
+                            code: this.roomCode,
+                            room: localFallbackRooms[this.roomCode]
+                        });
+                    }
+                    window.onOnlineSessionStarted(localFallbackRooms[this.roomCode]);
+                } else {
+                    window.onOnlineSessionStarted({
+                        code: this.roomCode,
+                        gameMode: state.gameMode,
+                        worldSeed: state.worldSeed,
+                        players: roomPlayers,
+                        hnsState
+                    });
+                }
+            },
+
+            async updateHideAndSeekState(hnsState) {
+                if (!this.roomCode) return;
+                if (this.usingCloud && db) {
+                    try {
+                        await updateDoc(this.getRoomDocRef(this.roomCode), { hnsState });
+                    } catch (e) {}
+                }
+                if (localFallbackRooms[this.roomCode]) {
+                    localFallbackRooms[this.roomCode].hnsState = hnsState;
+                    if (bcChannel) {
+                        bcChannel.postMessage({
+                            type: 'ROOM_STATE',
+                            code: this.roomCode,
+                            room: localFallbackRooms[this.roomCode]
+                        });
+                    }
+                }
+            },
+
+            async restartHideAndSeekRound() {
+                if (!this.roomCode) return;
+                await this.startGame();
+            },
+
+            async returnLobbyToGamemodeSelect() {
+                if (!this.roomCode) return;
+                if (this.usingCloud && db) {
+                    try {
+                        await updateDoc(this.getRoomDocRef(this.roomCode), {
+                            status: 'waiting',
+                            hnsState: null
+                        });
+                    } catch (e) {}
+                }
+                if (localFallbackRooms[this.roomCode]) {
+                    localFallbackRooms[this.roomCode].status = 'waiting';
+                    localFallbackRooms[this.roomCode].hnsState = null;
+                    if (bcChannel) {
+                        bcChannel.postMessage({
+                            type: 'ROOM_STATE',
+                            code: this.roomCode,
+                            room: localFallbackRooms[this.roomCode]
+                        });
+                    }
+                }
+            },
+
+            async updateNickname(newName) {
+                const cleanName = (newName || '').trim().slice(0, 16) || 'Survivor';
+                this.localPlayerName = cleanName;
+                if (!this.roomCode || !this.localPlayerId) return;
+
+                if (this.usingCloud && db) {
+                    try {
+                        await updateDoc(this.getRoomDocRef(this.roomCode), {
+                            [`players.${this.localPlayerId}.name`]: cleanName
+                        });
+                    } catch (e) {}
+                }
+                if (localFallbackRooms[this.roomCode] && localFallbackRooms[this.roomCode].players[this.localPlayerId]) {
+                    localFallbackRooms[this.roomCode].players[this.localPlayerId].name = cleanName;
+                    window.renderLobbyUI(localFallbackRooms[this.roomCode]);
+                    if (bcChannel) {
+                        bcChannel.postMessage({
+                            type: 'ROOM_STATE',
+                            code: this.roomCode,
+                            room: localFallbackRooms[this.roomCode]
+                        });
+                    }
+                }
+            },
+
+            startPositionSync() {
+                if (this.syncInterval) clearInterval(this.syncInterval);
+                this.syncInterval = setInterval(async () => {
+                    if (!this.roomCode || !this.localPlayerId || !window.getLocalPlayerTransform) return;
+                    const pos = window.getLocalPlayerTransform();
+                    const payload = {
+                        uid: this.localPlayerId,
+                        name: this.localPlayerName,
+                        isHost: this.isHost,
+                        x: Number(pos.x.toFixed(2)),
+                        y: Number(pos.y.toFixed(2)),
+                        z: Number(pos.z.toFixed(2)),
+                        rotY: Number(pos.rotY.toFixed(2)),
+                        updatedAt: Date.now()
+                    };
+
+                    if (this.usingCloud && db && state.started) {
+                        try {
+                            await updateDoc(this.getRoomDocRef(this.roomCode), {
+                                [`players.${this.localPlayerId}`]: payload
+                            });
+                        } catch (e) {}
+                    }
+                    if (bcChannel) {
+                        bcChannel.postMessage({
+                            type: 'PLAYER_SYNC',
+                            code: this.roomCode,
+                            player: payload
+                        });
+                    }
+                }, 250);
+            },
+
+            async disbandLobby() {
+                const code = this.roomCode;
+                if (!code) return;
+                if (this.usingCloud && db) {
+                    try {
+                        await updateDoc(this.getRoomDocRef(code), { status: 'disbanded' });
+                        await deleteDoc(this.getRoomDocRef(code));
+                    } catch (e) {}
+                }
+                if (bcChannel) {
+                    bcChannel.postMessage({ type: 'DISBANDED', code });
+                }
+                delete localFallbackRooms[code];
+                this.cleanup();
+            },
+
+            async leaveLobby() {
+                const code = this.roomCode;
+                const uid = this.localPlayerId;
+                if (!code) return;
+                if (bcChannel && uid) {
+                    bcChannel.postMessage({ type: 'LEAVE_LOBBY', code, uid });
+                }
+                if (localFallbackRooms[code] && localFallbackRooms[code].players && uid) {
+                    delete localFallbackRooms[code].players[uid];
+                }
+                this.cleanup();
+            },
+
+            handleDisbanded(reason) {
+                this.cleanup();
+                const lobbyModal = document.getElementById('lobby-room-modal');
+                lobbyModal.classList.add('hidden');
+                lobbyModal.classList.remove('flex');
+                const startScreen = document.getElementById('start-screen');
+                startScreen.classList.remove('hidden');
+                startScreen.classList.add('flex');
+                if (window.showGlobalToast) {
+                    window.showGlobalToast(reason || 'Lobby closed.');
+                }
+            },
+
+            cleanup() {
+                if (this.unsubscribeRoom) {
+                    this.unsubscribeRoom();
+                    this.unsubscribeRoom = null;
+                }
+                if (this.syncInterval) {
+                    clearInterval(this.syncInterval);
+                    this.syncInterval = null;
+                }
+                this.roomCode = null;
+                this.isHost = false;
+                this.usingCloud = false;
+                if (window.clearRemotePlayersFromScene) {
+                    window.clearRemotePlayersFromScene();
+                }
+            }
+        };
+    </script>
+
+    <!-- Main 3D Game Script -->
+    <script>
+        // --- Core Game State ---
+        const state = {
+            started: false,
+            paused: false,
+            gameOver: false,
+            difficulty: 'normal',
+            playMode: 'offline',
+            gameMode: 'survival',
+            worldSeed: 123456,
+            godmode: false,
+            nickname: 'Survivor',
+            inCave: false,
+            day: 1,
+            timeOfDay: 0.33, // 0..1 (0.25 = sunrise, 0.75 = sunset)
+            dayDuration: 120,
+            health: 100,
+            maxHealth: 100,
+            hunger: 100,
+            warmth: 100,
+            stamina: 100,
+            kills: 0,
+            killBreakdown: {},
+            wood: 2,
+            stone: 1,
+            berries: 2,
+            essence: 0,
+            diamonds: 0,
+            selectedSlot: 0,
+            shiftLock: false,
+            cameraYaw: 0,
+            cameraPitch: 0.32,
+            cameraDist: 10,
+            fov: 58,
+            camSens: 1.0,
+            volume: 0.8,
+            diamondLaserCooldown: 0,
+            diamondArmorHits: 0,
+            hns: {
+                active: false,
+                phase: 'waiting',
+                seekerId: null,
+                foundIds: [],
+                phaseEndsAt: 0,
+                winner: null,
+                readyBannerShown: false
+            }
+        };
+
+        // --- Deterministic Seeded PRNG for Shared World Generation ---
+        function createSeededRng(seed) {
+            let s = (Number(seed) || 123456) % 2147483647;
+            if (s <= 0) s += 2147483646;
+            return function () {
+                s = (s * 16807) % 2147483647;
+                return (s - 1) / 2147483646;
+            };
+        }
+
+        // --- Three.js Scene Setup ---
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0f172a);
+        scene.fog = new THREE.FogExp2(0x0f172a, 0.011);
+
+        const camera = new THREE.PerspectiveCamera(state.fov, window.innerWidth / window.innerHeight, 0.1, 400);
+
+        // Lighting
+        const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.65);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.15);
+        sunLight.position.set(40, 65, 35);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 5;
+        sunLight.shadow.camera.far = 180;
+        const d = 65;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        scene.add(sunLight);
+
+        // Ground Plane
+        const groundGeo = new THREE.CircleGeometry(140, 64);
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0x1e3a29, roughness: 0.92 });
+        const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+        groundMesh.rotation.x = -Math.PI / 2;
+        groundMesh.receiveShadow = true;
+        scene.add(groundMesh);
+
+        // Central Campfire
+        const campfireGroup = new THREE.Group();
+        scene.add(campfireGroup);
+
+        for (let i = 0; i < 8; i++) {
+            const ang = (i / 8) * Math.PI * 2;
+            const rock = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(0.32, 0),
+                new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 })
+            );
+            rock.position.set(Math.cos(ang) * 1.15, 0.2, Math.sin(ang) * 1.15);
+            rock.castShadow = true;
+            campfireGroup.add(rock);
+        }
+
+        for (let i = 0; i < 4; i++) {
+            const log = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.11, 0.13, 1.4, 8),
+                new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 })
+            );
+            log.position.y = 0.22;
+            log.rotation.z = Math.PI / 2.4;
+            log.rotation.y = (i / 4) * Math.PI;
+            campfireGroup.add(log);
+        }
+
+        const flameMesh = new THREE.Mesh(
+            new THREE.ConeGeometry(0.55, 1.35, 7),
+            new THREE.MeshBasicMaterial({ color: 0xf97316 })
+        );
+        flameMesh.position.y = 0.75;
+        campfireGroup.add(flameMesh);
+
+        const campLight = new THREE.PointLight(0xfb923c, 2.4, 24);
+        campLight.position.set(0, 1.8, 0);
+        campfireGroup.add(campLight);
+
+        const campfires = [{
+            mesh: campfireGroup,
+            light: campLight,
+            flame: flameMesh,
+            x: 0,
+            z: 0,
+            fuel: 20,
+            maxFuel: 20,
+            lit: true
+        }];
+
+        // Player Character Mesh
+        function createSurvivorMesh(shirtColor = 0x2563eb, pantsColor = 0x1e293b, skinColor = 0xf1c27d) {
+            const group = new THREE.Group();
+            const body = new THREE.Mesh(
+                new THREE.BoxGeometry(0.85, 1.15, 0.48),
+                new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 })
+            );
+            body.position.y = 1.35;
+            body.castShadow = true;
+            group.add(body);
+
+            const head = new THREE.Mesh(
+                new THREE.BoxGeometry(0.62, 0.62, 0.62),
+                new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.6 })
+            );
+            head.position.y = 2.28;
+            head.castShadow = true;
+            group.add(head);
+
+            const hair = new THREE.Mesh(
+                new THREE.BoxGeometry(0.66, 0.24, 0.66),
+                new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.8 })
+            );
+            hair.position.y = 2.55;
+            group.add(hair);
+
+            const legGeo = new THREE.BoxGeometry(0.34, 0.85, 0.36);
+            const legMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.8 });
+            const leftLeg = new THREE.Mesh(legGeo, legMat);
+            leftLeg.position.set(-0.22, 0.42, 0);
+            leftLeg.castShadow = true;
+            group.add(leftLeg);
+
+            const rightLeg = new THREE.Mesh(legGeo, legMat);
+            rightLeg.position.set(0.22, 0.42, 0);
+            rightLeg.castShadow = true;
+            group.add(rightLeg);
+
+            group.userData = { body, head, hair, leftLeg, rightLeg };
+            return group;
+        }
+
+        const player = {
+            mesh: createSurvivorMesh(),
+            x: 0,
+            y: 0,
+            z: 5,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            rotY: Math.PI,
+            grounded: true,
+            radius: 0.55
+        };
+        scene.add(player.mesh);
+
+        // World Props & Harvestable Nodes
+        const worldNodes = [];
+        const worldPropsGroup = new THREE.Group();
+        scene.add(worldPropsGroup);
+
+        function buildTreeMesh(scaleMult, rng) {
+            const tree = new THREE.Group();
+            const trunkH = (2.8 + rng() * 1.4) * scaleMult;
+            const trunk = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.28 * scaleMult, 0.42 * scaleMult, trunkH, 7),
+                new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 })
+            );
+            trunk.position.y = trunkH / 2;
+            trunk.castShadow = true;
+            trunk.receiveShadow = true;
+            tree.add(trunk);
+
+            const foliageMat = new THREE.MeshStandardMaterial({
+                color: rng() > 0.5 ? 0x15803d : 0x166534,
+                roughness: 0.85
+            });
+            for (let layer = 0; layer < 3; layer++) {
+                const coneR = (1.85 - layer * 0.42) * scaleMult;
+                const coneH = (2.1 - layer * 0.25) * scaleMult;
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(coneR, coneH, 7), foliageMat);
+                cone.position.y = trunkH + layer * (1.05 * scaleMult);
+                cone.castShadow = true;
+                tree.add(cone);
+            }
+            return tree;
+        }
+
+        function buildBoulderMesh(scaleMult, rng) {
+            const radius = (1.1 + rng() * 0.65) * scaleMult;
+            const rock = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(radius, 1),
+                new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88 })
+            );
+            rock.position.y = radius * 0.72;
+            rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+            rock.castShadow = true;
+            rock.receiveShadow = true;
+            return { mesh: rock, radius: radius * 0.85 };
+        }
+
+        function buildBushMesh(scaleMult, isHideAndSeek, rng) {
+            const radius = (0.95 + rng() * 0.35) * scaleMult;
+            const bushMat = new THREE.MeshStandardMaterial({
+                color: 0x22c55e,
+                roughness: 0.85,
+                transparent: isHideAndSeek,
+                opacity: isHideAndSeek ? 0.125 : 1.0,
+                depthWrite: !isHideAndSeek
+            });
+            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 1), bushMat);
+            bush.position.y = radius * 0.72;
+            bush.castShadow = !isHideAndSeek;
+            return { mesh: bush, radius };
+        }
+
+        function rebuildWorldForCurrentGamemode() {
+            while (worldPropsGroup.children.length > 0) {
+                worldPropsGroup.remove(worldPropsGroup.children[0]);
+            }
+            worldNodes.length = 0;
+
+            const isHideAndSeek = state.gameMode === 'hide_and_seek';
+            const scaleMult = isHideAndSeek ? 2.5 : 1.0;
+            const rng = createSeededRng(state.worldSeed);
+
+            // Trees
+            for (let i = 0; i < 65; i++) {
+                const angle = rng() * Math.PI * 2;
+                const dist = 11 + rng() * 105;
+                const x = Math.cos(angle) * dist;
+                const z = Math.sin(angle) * dist;
+                const mesh = buildTreeMesh(scaleMult, rng);
+                mesh.position.set(x, 0, z);
+                worldPropsGroup.add(mesh);
+                worldNodes.push({
+                    type: 'tree',
+                    mesh,
+                    x,
+                    z,
+                    radius: 0.65 * scaleMult,
+                    noHitbox: false,
+                    hp: 5
+                });
+            }
+
+            // Boulders
+            for (let i = 0; i < 36; i++) {
+                const angle = rng() * Math.PI * 2;
+                const dist = 12 + rng() * 102;
+                const x = Math.cos(angle) * dist;
+                const z = Math.sin(angle) * dist;
+                const { mesh, radius } = buildBoulderMesh(scaleMult, rng);
+                mesh.position.set(x, mesh.position.y, z);
+                worldPropsGroup.add(mesh);
+                worldNodes.push({
+                    type: 'boulder',
+                    mesh,
+                    x,
+                    z,
+                    radius,
+                    noHitbox: false,
+                    hp: 6
+                });
+            }
+
+            // Bushes (No hitbox & 1/8 opacity in Hide & Seek)
+            for (let i = 0; i < 42; i++) {
+                const angle = rng() * Math.PI * 2;
+                const dist = 9 + rng() * 98;
+                const x = Math.cos(angle) * dist;
+                const z = Math.sin(angle) * dist;
+                const { mesh, radius } = buildBushMesh(scaleMult, isHideAndSeek, rng);
+                mesh.position.set(x, mesh.position.y, z);
+                worldPropsGroup.add(mesh);
+                worldNodes.push({
+                    type: 'bush',
+                    mesh,
+                    x,
+                    z,
+                    radius,
+                    noHitbox: isHideAndSeek,
+                    hp: 2
+                });
+            }
+        }
+
+        rebuildWorldForCurrentGamemode();
+
+        // --- Remote Multiplayer Avatars & Nametags ---
+        const remotePlayersMap = new Map();
+
+        function createNametagSprite(text, isSeeker = false) {
+            const tagCanvas = document.createElement('canvas');
+            tagCanvas.width = 320;
+            tagCanvas.height = 72;
+            const ctx = tagCanvas.getContext('2d');
+            ctx.fillStyle = isSeeker ? 'rgba(159, 18, 57, 0.85)' : 'rgba(15, 23, 42, 0.82)';
+            ctx.beginPath();
+            ctx.roundRect(16, 12, 288, 48, 20);
+            ctx.fill();
+            ctx.strokeStyle = isSeeker ? '#fb7185' : '#38bdf8';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.font = 'bold 24px Inter, sans-serif';
+            ctx.fillStyle = isSeeker ? '#ffe4e6' : '#f8fafc';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(isSeeker ? `👁️ ${text}` : text, 160, 36);
+
+            const tex = new THREE.CanvasTexture(tagCanvas);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(2.6, 0.58, 1);
+            sprite.position.y = 3.15;
+            return sprite;
+        }
+
+        window.getLocalPlayerTransform = function () {
+            return { x: player.x, y: player.y, z: player.z, rotY: player.rotY };
+        };
+
+        window.clearRemotePlayersFromScene = function () {
+            for (const entry of remotePlayersMap.values()) {
+                scene.remove(entry.mesh);
+            }
+            remotePlayersMap.clear();
+        };
+
+        window.syncRemotePlayersToScene = function (playersObj, localId) {
+            const activeIds = new Set();
+            const isHns = state.gameMode === 'hide_and_seek';
+            const seekerId = state.hns.seekerId;
+
+            for (const [uid, pData] of Object.entries(playersObj || {})) {
+                if (!pData || uid === localId) continue;
+                activeIds.add(uid);
+
+                let entry = remotePlayersMap.get(uid);
+                const isSeeker = isHns && seekerId === uid;
+                if (!entry) {
+                    const mesh = createSurvivorMesh(isSeeker ? 0xe11d48 : 0x0ea5e9);
+                    const tag = createNametagSprite(pData.name || 'Survivor', isSeeker);
+                    mesh.add(tag);
+                    scene.add(mesh);
+                    entry = { mesh, tag, name: pData.name, isSeeker };
+                    remotePlayersMap.set(uid, entry);
+                }
+
+                if (entry.name !== pData.name || entry.isSeeker !== isSeeker) {
+                    entry.mesh.remove(entry.tag);
+                    entry.tag = createNametagSprite(pData.name || 'Survivor', isSeeker);
+                    entry.mesh.add(entry.tag);
+                    entry.name = pData.name;
+                    entry.isSeeker = isSeeker;
+                }
+
+                // Hide nametags of ONLY the hiders in Hide & Seek
+                entry.tag.visible = !(isHns && !isSeeker);
+
+                entry.mesh.position.set(pData.x || 0, pData.y || 0, pData.z || 0);
+                entry.mesh.rotation.y = pData.rotY || 0;
+            }
+
+            for (const [uid, entry] of remotePlayersMap.entries()) {
+                if (!activeIds.has(uid)) {
+                    scene.remove(entry.mesh);
+                    remotePlayersMap.delete(uid);
+                }
+            }
+        };
+
+        // --- UI Helpers & Toast ---
+        let toastTimeout = null;
+        function showToast(msg) {
+            const banner = document.getElementById('toast-banner');
+            if (!banner) return;
+            banner.textContent = msg;
+            banner.classList.remove('opacity-0');
+            banner.classList.add('opacity-100');
+            if (toastTimeout) clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                banner.classList.remove('opacity-100');
+                banner.classList.add('opacity-0');
+            }, 3000);
+        }
+        window.showGlobalToast = showToast;
+
+        function showModal(id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+        }
+
+        function hideModal(id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.classList.add('hidden');
+            el.classList.remove('flex');
+        }
+
+        function hideAllMenus() {
+            [
+                'start-screen',
+                'mode-select-modal',
+                'gamemode-select-modal',
+                'online-hub-modal',
+                'join-code-modal',
+                'lobby-room-modal',
+                'difficulty-modal',
+                'hns-gameover-modal',
+                'gameover-screen',
+                'pause-modal',
+                'craft-modal',
+                'settings-modal',
+                'avatar-modal',
+                'nickname-modal'
+            ].forEach(hideModal);
+        }
+
+        function formatSecondsMMSS(totalSec) {
+            const sec = Math.max(0, Math.ceil(totalSec));
+            const m = Math.floor(sec / 60);
+            const s = sec % 60;
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        // --- Lobby Rendering & Session Start ---
+        window.renderLobbyUI = function (room) {
+            if (!room) return;
+            const codeEl = document.getElementById('lobby-room-code');
+            const countEl = document.getElementById('lobby-player-count');
+            const listEl = document.getElementById('lobby-players-list');
+            const roleBadge = document.getElementById('lobby-role-badge');
+            const hostControls = document.getElementById('lobby-host-controls');
+            const guestControls = document.getElementById('lobby-guest-controls');
+
+            if (codeEl) codeEl.textContent = room.code || '------';
+            const players = Object.values(room.players || {});
+            if (countEl) countEl.textContent = `${players.length} Player${players.length === 1 ? '' : 's'}`;
+
+            const amHost = window.onlineLobbySystem && window.onlineLobbySystem.isHost;
+            if (roleBadge) {
+                roleBadge.textContent = amHost ? '👑 Lobby Host' : '🏕️ Lobby Member';
+            }
+            if (hostControls && guestControls) {
+                if (amHost) {
+                    hostControls.classList.remove('hidden');
+                    guestControls.classList.add('hidden');
+                } else {
+                    hostControls.classList.add('hidden');
+                    guestControls.classList.remove('hidden');
+                }
+            }
+
+            if (listEl) {
+                listEl.innerHTML = players.map((p) => `
+                    <div class="flex items-center justify-between bg-slate-900/90 px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs">
+                        <span class="font-bold text-slate-100">${p.isHost ? '👑' : '🌲'} ${p.name || 'Survivor'}</span>
+                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${p.isHost ? 'bg-amber-500/20 text-amber-300' : 'bg-cyan-500/20 text-cyan-300'}">
+                            ${p.isHost ? 'Host' : 'Ready'}
+                        </span>
+                    </div>
+                `).join('');
+            }
+        };
+
+        function startWildernessSession(mode = 'survival', hnsData = null) {
+            hideAllMenus();
+            state.gameMode = mode;
+            state.started = true;
+            state.paused = false;
+            state.gameOver = false;
+            player.x = 0;
+            player.y = 0;
+            player.z = 5;
+
+            rebuildWorldForCurrentGamemode();
+
+            const hudLayer = document.getElementById('hud-layer');
+            const hnsHud = document.getElementById('hns-hud');
+            const blindfold = document.getElementById('seeker-blindfold');
+
+            if (mode === 'hide_and_seek') {
+                // Delete/hide all original survival UI during Hide & Seek
+                if (hudLayer) {
+                    hudLayer.classList.add('hidden');
+                    hudLayer.classList.remove('flex');
+                }
+                if (hnsHud) {
+                    hnsHud.classList.remove('hidden');
+                    hnsHud.classList.add('flex');
+                }
+
+                const localId = (window.onlineLobbySystem && window.onlineLobbySystem.localPlayerId) || 'local';
+                const activeHns = hnsData || {
+                    phase: 'hiding',
+                    seekerId: localId,
+                    foundIds: [],
+                    phaseEndsAt: Date.now() + 15000,
+                    winner: null
+                };
+                state.hns = {
+                    active: true,
+                    phase: activeHns.phase || 'hiding',
+                    seekerId: activeHns.seekerId || localId,
+                    foundIds: activeHns.foundIds || [],
+                    phaseEndsAt: activeHns.phaseEndsAt || (Date.now() + 15000),
+                    winner: activeHns.winner || null,
+                    readyBannerShown: false
+                };
+
+                const amSeeker = state.hns.seekerId === localId;
+                const roleBadge = document.getElementById('hns-role-badge');
+                if (roleBadge) {
+                    roleBadge.textContent = amSeeker ? '👁️ SEEKER' : '🌲 HIDER';
+                    roleBadge.className = amSeeker
+                        ? 'px-3 py-1 rounded-full text-xs font-extrabold uppercase bg-rose-500/20 text-rose-300 border border-rose-400/40'
+                        : 'px-3 py-1 rounded-full text-xs font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/40';
+                }
+                if (blindfold) {
+                    if (amSeeker && state.hns.phase === 'hiding') {
+                        blindfold.classList.remove('hidden');
+                        blindfold.classList.add('flex');
+                    } else {
+                        blindfold.classList.add('hidden');
+                        blindfold.classList.remove('flex');
+                    }
+                }
+            } else {
+                state.hns.active = false;
+                if (hnsHud) {
+                    hnsHud.classList.add('hidden');
+                    hnsHud.classList.remove('flex');
+                }
+                if (blindfold) {
+                    blindfold.classList.add('hidden');
+                    blindfold.classList.remove('flex');
+                }
+                if (hudLayer) {
+                    hudLayer.classList.remove('hidden');
+                    hudLayer.classList.add('flex');
+                }
+                renderHotbar();
+                updateHUD();
+                showToast(`Entered the wilderness (${state.difficulty.toUpperCase()})!`);
+            }
+        }
+
+        window.onOnlineSessionStarted = function (room) {
+            if (!room) return;
+            if (room.worldSeed) state.worldSeed = room.worldSeed;
+            startWildernessSession(room.gameMode || state.gameMode || 'survival', room.hnsState || null);
+        };
+
+        window.resetHideAndSeekToLobby = function (room) {
+            state.started = false;
+            state.hns.active = false;
+            hideAllMenus();
+            const hnsHud = document.getElementById('hns-hud');
+            const blindfold = document.getElementById('seeker-blindfold');
+            if (hnsHud) {
+                hnsHud.classList.add('hidden');
+                hnsHud.classList.remove('flex');
+            }
+            if (blindfold) {
+                blindfold.classList.add('hidden');
+                blindfold.classList.remove('flex');
+            }
+            if (window.onlineLobbySystem && window.onlineLobbySystem.isHost) {
+                showModal('gamemode-select-modal');
+            } else {
+                window.renderLobbyUI(room);
+                showModal('lobby-room-modal');
+            }
+        };
+
+        window.syncHideAndSeekState = function (room) {
+            if (!room || !room.hnsState) return;
+            const h = room.hnsState;
+            state.hns.phase = h.phase;
+            state.hns.seekerId = h.seekerId;
+            state.hns.foundIds = h.foundIds || [];
+            state.hns.phaseEndsAt = h.phaseEndsAt;
+            state.hns.winner = h.winner;
+            if (h.winner) {
+                finishHideAndSeekRound(h.winner);
+            }
+        };
+
+        function finishHideAndSeekRound(winner) {
+            if (state.gameOver) return;
+            state.gameOver = true;
+            const blindfold = document.getElementById('seeker-blindfold');
+            if (blindfold) {
+                blindfold.classList.add('hidden');
+                blindfold.classList.remove('flex');
+            }
+            const titleEl = document.getElementById('hns-winner-title');
+            const descEl = document.getElementById('hns-winner-desc');
+            const iconEl = document.getElementById('hns-winner-icon');
+            if (winner === 'seeker') {
+                if (iconEl) iconEl.textContent = '👁️';
+                if (titleEl) titleEl.textContent = 'SEEKER WINS!';
+                if (descEl) descEl.textContent = 'The Seeker found every single hider before time ran out!';
+            } else {
+                if (iconEl) iconEl.textContent = '🌲';
+                if (titleEl) titleEl.textContent = 'HIDERS WIN!';
+                if (descEl) descEl.textContent = 'Time is up and at least one hider stayed hidden!';
+            }
+            showModal('hns-gameover-modal');
+        }
+
+        function attemptSeekerTag() {
+            if (!state.hns.active || state.hns.phase !== 'seeking') return;
+            const localId = (window.onlineLobbySystem && window.onlineLobbySystem.localPlayerId) || 'local';
+            if (state.hns.seekerId !== localId) return;
+
+            let taggedAny = false;
+            for (const [uid, entry] of remotePlayersMap.entries()) {
+                if (state.hns.foundIds.includes(uid)) continue;
+                const dx = entry.mesh.position.x - player.x;
+                const dz = entry.mesh.position.z - player.z;
+                if (Math.hypot(dx, dz) <= 3.6) {
+                    state.hns.foundIds.push(uid);
+                    taggedAny = true;
+                }
+            }
+
+            if (taggedAny && window.onlineLobbySystem) {
+                const totalOthers = remotePlayersMap.size;
+                const allFound = totalOthers > 0 && state.hns.foundIds.length >= totalOthers;
+                const updated = {
+                    phase: allFound ? 'ended' : state.hns.phase,
+                    seekerId: state.hns.seekerId,
+                    foundIds: state.hns.foundIds,
+                    phaseEndsAt: state.hns.phaseEndsAt,
+                    winner: allFound ? 'seeker' : null
+                };
+                window.onlineLobbySystem.updateHideAndSeekState(updated);
+                if (allFound) finishHideAndSeekRound('seeker');
+            }
+        }
+
+        // --- Hotbar & HUD Updates ---
+        const hotbarSlots = [
+            { icon: '🪓', name: 'Hatchet' },
+            { icon: '⛏️', name: 'Pickaxe' },
+            { icon: '🏹', name: 'Bow' },
+            { icon: '🫐', name: 'Berries' },
+            { icon: '🪵', name: 'Campfire Fuel' }
+        ];
+
+        function renderHotbar() {
+            const bar = document.getElementById('fortnite-hotbar');
+            if (!bar) return;
+            bar.innerHTML = hotbarSlots.map((slot, idx) => {
+                const active = state.selectedSlot === idx;
+                return `
+                    <button data-slot="${idx}" class="hotbar-slot-btn relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl flex flex-col items-center justify-center transition cursor-pointer ${
+                        active
+                            ? 'bg-amber-500/25 border-2 border-amber-400 scale-105 shadow-lg shadow-amber-500/20'
+                            : 'bg-slate-900/85 border border-slate-700/80 hover:border-slate-500'
+                    }">
+                        <span class="absolute top-1 left-1.5 text-[10px] font-bold text-slate-400">${idx + 1}</span>
+                        <span class="text-xl sm:text-2xl">${slot.icon}</span>
+                        <span class="text-[9px] font-semibold text-slate-300 truncate max-w-[90%]">${slot.name}</span>
+                    </button>
+                `;
+            }).join('');
+
+            bar.querySelectorAll('.hotbar-slot-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    state.selectedSlot = Number(btn.dataset.slot);
+                    renderHotbar();
+                });
+            });
+        }
+
+        function updateHUD() {
+            const hpPct = Math.max(0, Math.min(100, (state.health / state.maxHealth) * 100));
+            const barHealth = document.getElementById('bar-health');
+            const valHealth = document.getElementById('val-health');
+            if (barHealth) barHealth.style.width = `${hpPct}%`;
+            if (valHealth) valHealth.textContent = `${Math.ceil(state.health)} / ${state.maxHealth}`;
+
+            const barHunger = document.getElementById('bar-hunger');
+            const valHunger = document.getElementById('val-hunger');
+            if (barHunger) barHunger.style.width = `${Math.max(0, Math.min(100, state.hunger))}%`;
+            if (valHunger) valHunger.textContent = `${Math.ceil(state.hunger)}%`;
+
+            const barWarmth = document.getElementById('bar-warmth');
+            const valWarmth = document.getElementById('val-warmth');
+            if (barWarmth) barWarmth.style.width = `${Math.max(0, Math.min(100, state.warmth))}%`;
+            if (valWarmth) valWarmth.textContent = `${Math.ceil(state.warmth)}%`;
+
+            const barStamina = document.getElementById('bar-stamina');
+            const valStamina = document.getElementById('val-stamina');
+            if (barStamina) barStamina.style.width = `${Math.max(0, Math.min(100, state.stamina))}%`;
+            if (valStamina) valStamina.textContent = `${Math.ceil(state.stamina)}%`;
+
+            const invWood = document.getElementById('inv-wood');
+            const invStone = document.getElementById('inv-stone');
+            const invEssence = document.getElementById('inv-essence');
+            const invDiamonds = document.getElementById('inv-diamonds');
+            if (invWood) invWood.textContent = state.godmode ? '∞' : state.wood;
+            if (invStone) invStone.textContent = state.godmode ? '∞' : state.stone;
+            if (invEssence) invEssence.textContent = state.godmode ? '∞' : state.essence;
+            if (invDiamonds) invDiamonds.textContent = state.godmode ? '∞' : state.diamonds;
+
+            const nickEl = document.getElementById('hud-nickname-display');
+            if (nickEl) nickEl.textContent = state.nickname;
+        }
+
+        function setGodmode(enabled) {
+            state.godmode = enabled;
+            const badge = document.getElementById('godmode-title-badge');
+            if (badge) {
+                badge.classList.toggle('hidden', !enabled);
+            }
+            if (enabled) {
+                state.health = state.maxHealth;
+                state.hunger = 100;
+                state.warmth = 100;
+                state.stamina = 100;
+                state.wood = 9999;
+                state.stone = 9999;
+                state.berries = 9999;
+                state.essence = 9999;
+                state.diamonds = 9999;
+            } else {
+                state.wood = 2;
+                state.stone = 1;
+                state.berries = 2;
+                state.essence = 0;
+                state.diamonds = 0;
+            }
+            updateHUD();
+        }
+
+        // --- Input & Movement ---
+        const keys = {};
+        window.addEventListener('keydown', (e) => {
+            if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+                if (e.key === 'Escape') document.activeElement.blur();
+                return;
+            }
+
+            const k = e.key.toLowerCase();
+            keys[k] = true;
+
+            if (e.key === '/' && state.started) {
+                e.preventDefault();
+                const consoleOverlay = document.getElementById('command-console-overlay');
+                const consoleInput = document.getElementById('command-console-input');
+                if (consoleOverlay && consoleInput) {
+                    consoleOverlay.classList.remove('hidden');
+                    consoleInput.value = '/';
+                    consoleInput.focus();
+                }
+                return;
+            }
+
+            if (e.key === 'Escape' && state.started && !state.gameOver && state.gameMode !== 'hide_and_seek') {
+                state.paused = !state.paused;
+                if (state.paused) showModal('pause-modal');
+                else hideModal('pause-modal');
+            }
+
+            if (k >= '1' && k <= '5') {
+                state.selectedSlot = Number(k) - 1;
+                renderHotbar();
+            }
+
+            if (k === 'c' && state.started && !state.paused && state.gameMode !== 'hide_and_seek') {
+                const craftModal = document.getElementById('craft-modal');
+                if (craftModal && craftModal.classList.contains('hidden')) showModal('craft-modal');
+                else hideModal('craft-modal');
+            }
+
+            if (e.code === 'Space' && state.started && !state.paused && player.grounded) {
+                player.vy = 8.2;
+                player.grounded = false;
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        let isMouseDown = false;
+        let lastMouseX = 0;
+        let lastMouseY = 0;
+
+        canvas.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            if (state.started && !state.paused) {
+                if (state.gameMode === 'hide_and_seek') {
+                    attemptSeekerTag();
+                } else {
+                    performPlayerAction();
+                }
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            isMouseDown = false;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!state.started || state.paused) return;
+            if (!isMouseDown && !state.shiftLock && document.pointerLockElement !== canvas) return;
+            const dx = isMouseDown ? (e.clientX - lastMouseX) : (e.movementX || 0);
+            const dy = isMouseDown ? (e.clientY - lastMouseY) : (e.movementY || 0);
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            state.cameraYaw -= dx * 0.0055 * state.camSens;
+            state.cameraPitch = Math.max(0.12, Math.min(1.25, state.cameraPitch + dy * 0.0045 * state.camSens));
+        });
+
+        function performPlayerAction() {
+            for (let i = worldNodes.length - 1; i >= 0; i--) {
+                const node = worldNodes[i];
+                const dist = Math.hypot(node.x - player.x, node.z - player.z);
+                if (dist <= node.radius + 2.4) {
+                    node.hp -= 1;
+                    if (node.type === 'tree') {
+                        state.wood += state.difficulty === 'hard' ? 1 : 2;
+                        showToast('+Wood gathered!');
+                    } else if (node.type === 'boulder') {
+                        state.stone += 1;
+                        showToast('+Stone gathered!');
+                    } else if (node.type === 'bush') {
+                        state.berries += 2;
+                        state.hunger = Math.min(100, state.hunger + 12);
+                        showToast('+Wild Berries gathered!');
+                    }
+                    if (node.hp <= 0) {
+                        worldPropsGroup.remove(node.mesh);
+                        worldNodes.splice(i, 1);
+                    }
+                    updateHUD();
+                    break;
+                }
+            }
+        }
+
+        // --- Command Console Execution ---
+        const commandInput = document.getElementById('command-console-input');
+        if (commandInput) {
+            commandInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    document.getElementById('command-console-overlay').classList.add('hidden');
+                    commandInput.blur();
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    const raw = commandInput.value.trim();
+                    document.getElementById('command-console-overlay').classList.add('hidden');
+                    commandInput.blur();
+                    if (!raw) return;
+
+                    const lower = raw.toLowerCase();
+                    if (lower === '/godmode') {
+                        setGodmode(true);
+                        showToast('⚡ Godmode enabled!');
+                        return;
+                    }
+                    if (!state.godmode) {
+                        showToast('Only /godmode can be used when Godmode is disabled.');
+                        return;
+                    }
+                    if (lower === '/ungodmode') {
+                        setGodmode(false);
+                        showToast('Godmode disabled.');
+                    } else if (lower.startsWith('/day')) {
+                        const num = parseInt(lower.replace('/day', '').trim(), 10);
+                        if (!isNaN(num) && num >= 1) {
+                            state.day = num;
+                            const dayCounter = document.getElementById('day-counter');
+                            if (dayCounter) dayCounter.textContent = `Day ${state.day}`;
+                            showToast(`Jumped to Day ${state.day}`);
+                        }
+                    } else if (lower === '/night') {
+                        state.timeOfDay = 0.78;
+                        showToast('Skipped to nightfall!');
+                    } else {
+                        showToast(`Executed: ${raw}`);
+                    }
+                }
+            });
+        }
+
+        // --- All Title, Mode, Lobby, Difficulty & Modal Event Bindings ---
+        function bindUIEvents() {
+            // Secret code redeem on Title Screen
+            const btnRedeem = document.getElementById('btn-redeem-code');
+            const codeInput = document.getElementById('secret-code-input');
+            if (btnRedeem && codeInput) {
+                btnRedeem.addEventListener('click', () => {
+                    const val = codeInput.value.trim().toLowerCase();
+                    if (val === 'skibidi_ohio_rizz') {
+                        setGodmode(true);
+                        codeInput.value = '';
+                    } else if (val === 'skibidi_no_rizz') {
+                        setGodmode(false);
+                        codeInput.value = '';
+                    }
+                });
+            }
+
+            // ENTER THE WILDERNESS button -> Opens Choose Play Mode (Offline / Online)
+            const btnStartGame = document.getElementById('btn-start-game');
+            if (btnStartGame) {
+                btnStartGame.addEventListener('click', () => {
+                    hideModal('start-screen');
+                    showModal('mode-select-modal');
+                });
+            }
+
+            // Mode Select: Back to Title
+            const btnModeBackTitle = document.getElementById('btn-mode-back-title');
+            if (btnModeBackTitle) {
+                btnModeBackTitle.addEventListener('click', () => {
+                    hideModal('mode-select-modal');
+                    showModal('start-screen');
+                });
+            }
+
+            // Mode Select: Offline -> Difficulty Modal
+            const btnChooseOffline = document.getElementById('btn-choose-offline');
+            if (btnChooseOffline) {
+                btnChooseOffline.addEventListener('click', () => {
+                    state.playMode = 'offline';
+                    state.gameMode = 'survival';
+                    hideModal('mode-select-modal');
+                    showModal('difficulty-modal');
+                });
+            }
+
+            // Difficulty Select Buttons
+            document.querySelectorAll('.diff-select-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    state.difficulty = btn.dataset.diff || 'normal';
+                    startWildernessSession('survival');
+                });
+            });
+
+            // Difficulty Back to Mode Select
+            const btnBackToTitle = document.getElementById('btn-back-to-title');
+            if (btnBackToTitle) {
+                btnBackToTitle.addEventListener('click', () => {
+                    hideModal('difficulty-modal');
+                    showModal('mode-select-modal');
+                });
+            }
+
+            // Mode Select: Online -> Gamemode Select Modal
+            const btnChooseOnline = document.getElementById('btn-choose-online');
+            if (btnChooseOnline) {
+                btnChooseOnline.addEventListener('click', () => {
+                    state.playMode = 'online';
+                    hideModal('mode-select-modal');
+                    showModal('gamemode-select-modal');
+                });
+            }
+
+            // Gamemode Select Cards -> Online Hub (Make / Join Game)
+            document.querySelectorAll('.gamemode-card-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    state.gameMode = btn.dataset.gamemode || 'survival';
+                    const badge = document.getElementById('online-selected-gamemode-badge');
+                    if (badge) {
+                        badge.textContent = state.gameMode === 'hide_and_seek'
+                            ? 'MODE: HIDE & SEEK'
+                            : 'MODE: CLASSIC SURVIVAL';
+                    }
+                    const nameInput = document.getElementById('online-player-name');
+                    if (nameInput && !nameInput.value) {
+                        nameInput.value = state.nickname;
+                    }
+                    hideModal('gamemode-select-modal');
+                    showModal('online-hub-modal');
+                });
+            });
+
+            // Gamemode Back to Play Mode
+            const btnGamemodeBackMode = document.getElementById('btn-gamemode-back-mode');
+            if (btnGamemodeBackMode) {
+                btnGamemodeBackMode.addEventListener('click', () => {
+                    hideModal('gamemode-select-modal');
+                    showModal('mode-select-modal');
+                });
+            }
+
+            // Online Hub Back to Gamemode Select
+            const btnOnlineBackMode = document.getElementById('btn-online-back-mode');
+            if (btnOnlineBackMode) {
+                btnOnlineBackMode.addEventListener('click', () => {
+                    hideModal('online-hub-modal');
+                    showModal('gamemode-select-modal');
+                });
+            }
+
+            // Make a Game (Host Lobby)
+            const btnMakeGame = document.getElementById('btn-make-game');
+            if (btnMakeGame) {
+                btnMakeGame.addEventListener('click', async () => {
+                    const nameInput = document.getElementById('online-player-name');
+                    const chosenName = (nameInput && nameInput.value.trim()) || state.nickname || 'Survivor';
+                    state.nickname = chosenName;
+                    hideModal('online-hub-modal');
+                    showModal('lobby-room-modal');
+                    if (window.onlineLobbySystem) {
+                        await window.onlineLobbySystem.createLobby(chosenName);
+                    }
+                });
+            }
+
+            // Open Join Game Code Prompt
+            const btnOpenJoinPrompt = document.getElementById('btn-open-join-prompt');
+            if (btnOpenJoinPrompt) {
+                btnOpenJoinPrompt.addEventListener('click', () => {
+                    const errEl = document.getElementById('join-error-msg');
+                    if (errEl) errEl.classList.add('hidden');
+                    hideModal('online-hub-modal');
+                    showModal('join-code-modal');
+                    const joinInput = document.getElementById('join-code-input');
+                    if (joinInput) {
+                        joinInput.value = '';
+                        joinInput.focus();
+                    }
+                });
+            }
+
+            // Cancel Join Prompt
+            const btnCancelJoin = document.getElementById('btn-cancel-join');
+            if (btnCancelJoin) {
+                btnCancelJoin.addEventListener('click', () => {
+                    hideModal('join-code-modal');
+                    showModal('online-hub-modal');
+                });
+            }
+
+            // Submit Join Game Code
+            const btnSubmitJoin = document.getElementById('btn-submit-join');
+            if (btnSubmitJoin) {
+                btnSubmitJoin.addEventListener('click', async () => {
+                    const joinInput = document.getElementById('join-code-input');
+                    const errEl = document.getElementById('join-error-msg');
+                    const nameInput = document.getElementById('online-player-name');
+                    const chosenName = (nameInput && nameInput.value.trim()) || state.nickname || 'Survivor';
+                    state.nickname = chosenName;
+
+                    try {
+                        btnSubmitJoin.textContent = 'Joining...';
+                        if (window.onlineLobbySystem) {
+                            await window.onlineLobbySystem.joinLobby(joinInput ? joinInput.value : '', chosenName);
+                        }
+                        hideModal('join-code-modal');
+                        showModal('lobby-room-modal');
+                    } catch (err) {
+                        if (errEl) {
+                            errEl.textContent = err.message || 'Could not join game.';
+                            errEl.classList.remove('hidden');
+                        }
+                    } finally {
+                        btnSubmitJoin.textContent = 'Join Lobby';
+                    }
+                });
+            }
+
+            // Copy 6-Char Room Code
+            const btnCopyRoomCode = document.getElementById('btn-copy-room-code');
+            if (btnCopyRoomCode) {
+                btnCopyRoomCode.addEventListener('click', () => {
+                    const codeText = document.getElementById('lobby-room-code')?.textContent || '';
+                    const tempInput = document.createElement('input');
+                    tempInput.value = codeText;
+                    document.body.appendChild(tempInput);
+                    tempInput.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(tempInput);
+                    btnCopyRoomCode.textContent = '✓ Copied!';
+                    setTimeout(() => { btnCopyRoomCode.textContent = '📋 Copy'; }, 1500);
+                });
+            }
+
+            // Host: Disband Game
+            const btnDisbandGame = document.getElementById('btn-disband-game');
+            if (btnDisbandGame) {
+                btnDisbandGame.addEventListener('click', async () => {
+                    if (window.onlineLobbySystem) {
+                        await window.onlineLobbySystem.disbandLobby();
+                    }
+                    hideModal('lobby-room-modal');
+                    showModal('start-screen');
+                });
+            }
+
+            // Host: Start Game
+            const btnLobbyStartGame = document.getElementById('btn-lobby-start-game');
+            if (btnLobbyStartGame) {
+                btnLobbyStartGame.addEventListener('click', async () => {
+                    if (window.onlineLobbySystem) {
+                        await window.onlineLobbySystem.startGame();
+                    } else {
+                        startWildernessSession(state.gameMode);
+                    }
+                });
+            }
+
+            // Guest: Leave Lobby
+            const btnLeaveLobby = document.getElementById('btn-leave-lobby');
+            if (btnLeaveLobby) {
+                btnLeaveLobby.addEventListener('click', async () => {
+                    if (window.onlineLobbySystem) {
+                        await window.onlineLobbySystem.leaveLobby();
+                    }
+                    hideModal('lobby-room-modal');
+                    showModal('start-screen');
+                });
+            }
+
+            // Hide & Seek Round Over Buttons
+            const btnHnsContinue = document.getElementById('btn-hns-continue');
+            if (btnHnsContinue) {
+                btnHnsContinue.addEventListener('click', async () => {
+                    hideModal('hns-gameover-modal');
+                    if (window.onlineLobbySystem && window.onlineLobbySystem.roomCode) {
+                        await window.onlineLobbySystem.restartHideAndSeekRound();
+                    } else {
+                        startWildernessSession('hide_and_seek');
+                    }
+                });
+            }
+
+            const btnHnsChangeMode = document.getElementById('btn-hns-change-mode');
+            if (btnHnsChangeMode) {
+                btnHnsChangeMode.addEventListener('click', async () => {
+                    hideModal('hns-gameover-modal');
+                    state.started = false;
+                    state.hns.active = false;
+                    const hnsHud = document.getElementById('hns-hud');
+                    if (hnsHud) {
+                        hnsHud.classList.add('hidden');
+                        hnsHud.classList.remove('flex');
+                    }
+                    if (window.onlineLobbySystem && window.onlineLobbySystem.roomCode) {
+                        await window.onlineLobbySystem.returnLobbyToGamemodeSelect();
+                    }
+                    showModal('gamemode-select-modal');
+                });
+            }
+
+            const btnHnsLeaveTitle = document.getElementById('btn-hns-leave-title');
+            if (btnHnsLeaveTitle) {
+                btnHnsLeaveTitle.addEventListener('click', async () => {
+                    hideModal('hns-gameover-modal');
+                    state.started = false;
+                    state.hns.active = false;
+                    const hnsHud = document.getElementById('hns-hud');
+                    if (hnsHud) {
+                        hnsHud.classList.add('hidden');
+                        hnsHud.classList.remove('flex');
+                    }
+                    if (window.onlineLobbySystem) {
+                        if (window.onlineLobbySystem.isHost) await window.onlineLobbySystem.disbandLobby();
+                        else await window.onlineLobbySystem.leaveLobby();
+                    }
+                    showModal('start-screen');
+                });
+            }
+
+            // Pause & Leave Game Controls
+            const btnResume = document.getElementById('btn-resume-game');
+            if (btnResume) {
+                btnResume.addEventListener('click', () => {
+                    state.paused = false;
+                    hideModal('pause-modal');
+                });
+            }
+
+            const btnLeaveGame = document.getElementById('btn-leave-game');
+            if (btnLeaveGame) {
+                btnLeaveGame.addEventListener('click', async () => {
+                    state.started = false;
+                    state.paused = false;
+                    hideAllMenus();
+                    const hudLayer = document.getElementById('hud-layer');
+                    if (hudLayer) {
+                        hudLayer.classList.add('hidden');
+                        hudLayer.classList.remove('flex');
+                    }
+                    if (window.onlineLobbySystem) {
+                        if (window.onlineLobbySystem.isHost) await window.onlineLobbySystem.disbandLobby();
+                        else await window.onlineLobbySystem.leaveLobby();
+                    }
+                    showModal('start-screen');
+                });
+            }
+
+            // Nickname Edit Controls
+            const btnHudEditNickname = document.getElementById('btn-hud-edit-nickname');
+            if (btnHudEditNickname) {
+                btnHudEditNickname.addEventListener('click', () => {
+                    const inp = document.getElementById('nickname-modal-input');
+                    if (inp) inp.value = state.nickname;
+                    showModal('nickname-modal');
+                });
+            }
+
+            const btnCancelNickname = document.getElementById('btn-cancel-nickname');
+            if (btnCancelNickname) {
+                btnCancelNickname.addEventListener('click', () => hideModal('nickname-modal'));
+            }
+
+            const btnConfirmNickname = document.getElementById('btn-confirm-nickname');
+            if (btnConfirmNickname) {
+                btnConfirmNickname.addEventListener('click', async () => {
+                    const inp = document.getElementById('nickname-modal-input');
+                    const clean = (inp && inp.value.trim()) || 'Survivor';
+                    state.nickname = clean;
+                    updateHUD();
+                    if (window.onlineLobbySystem) {
+                        await window.onlineLobbySystem.updateNickname(clean);
+                    }
+                    hideModal('nickname-modal');
+                });
+            }
+
+            // Craft Modal Controls
+            const btnToggleCraft = document.getElementById('btn-toggle-craft');
+            if (btnToggleCraft) {
+                btnToggleCraft.addEventListener('click', () => showModal('craft-modal'));
+            }
+            const btnCloseCraft = document.getElementById('btn-close-craft');
+            if (btnCloseCraft) {
+                btnCloseCraft.addEventListener('click', () => hideModal('craft-modal'));
+            }
+        }
+
+        bindUIEvents();
+
+        // --- Main Animation & Simulation Loop ---
+        const clock = new THREE.Clock();
+        let titleOrbitAngle = 0;
+
+        function updateSimulation(dt) {
+            // Campfire flicker
+            const flicker = 1 + Math.sin(performance.now() * 0.014) * 0.14;
+            flameMesh.scale.set(flicker, 0.9 + Math.cos(performance.now() * 0.018) * 0.18, flicker);
+            campLight.intensity = 2.2 * flicker;
+
+            if (!state.started) {
+                // Slow rotating camera around campsite on Title Screen
+                titleOrbitAngle += dt * 0.22;
+                camera.position.set(
+                    Math.cos(titleOrbitAngle) * 16,
+                    7.5,
+                    Math.sin(titleOrbitAngle) * 16
+                );
+                camera.lookAt(0, 1.5, 0);
+                return;
+            }
+
+            if (state.paused || state.gameOver) return;
+
+            // Hide & Seek Synced Timers
+            if (state.hns.active) {
+                const now = Date.now();
+                const remainingMs = state.hns.phaseEndsAt - now;
+                const timerEl = document.getElementById('hns-timer-value');
+                const phaseEl = document.getElementById('hns-phase-label');
+                const blindCountdown = document.getElementById('blindfold-countdown');
+                const localId = (window.onlineLobbySystem && window.onlineLobbySystem.localPlayerId) || 'local';
+                const amSeeker = state.hns.seekerId === localId;
+
+                if (state.hns.phase === 'hiding') {
+                    const secLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+                    if (timerEl) timerEl.textContent = formatSecondsMMSS(secLeft);
+                    if (phaseEl) phaseEl.textContent = 'HIDING PHASE';
+                    if (blindCountdown) blindCountdown.textContent = String(secLeft);
+
+                    if (remainingMs <= 0) {
+                        state.hns.phase = 'seeking';
+                        state.hns.phaseEndsAt = now + 280000;
+                        const blindfold = document.getElementById('seeker-blindfold');
+                        if (blindfold) {
+                            blindfold.classList.add('hidden');
+                            blindfold.classList.remove('flex');
+                        }
+                        const banner = document.getElementById('hns-banner');
+                        if (banner) {
+                            banner.classList.remove('hidden');
+                            setTimeout(() => banner.classList.add('hidden'), 3200);
+                        }
+                        if (window.onlineLobbySystem && window.onlineLobbySystem.isHost) {
+                            window.onlineLobbySystem.updateHideAndSeekState({
+                                phase: 'seeking',
+                                seekerId: state.hns.seekerId,
+                                foundIds: state.hns.foundIds,
+                                phaseEndsAt: state.hns.phaseEndsAt,
+                                winner: null
+                            });
+                        }
+                    }
+                } else if (state.hns.phase === 'seeking') {
+                    const secLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+                    if (timerEl) timerEl.textContent = formatSecondsMMSS(secLeft);
+                    if (phaseEl) phaseEl.textContent = 'HUNT IN PROGRESS';
+
+                    if (remainingMs <= 0) {
+                        finishHideAndSeekRound('hiders');
+                        if (window.onlineLobbySystem && window.onlineLobbySystem.isHost) {
+                            window.onlineLobbySystem.updateHideAndSeekState({
+                                phase: 'ended',
+                                seekerId: state.hns.seekerId,
+                                foundIds: state.hns.foundIds,
+                                phaseEndsAt: state.hns.phaseEndsAt,
+                                winner: 'hiders'
+                            });
+                        }
+                    }
+                }
+
+                // Freeze Seeker movement during the 15s hiding phase
+                if (amSeeker && state.hns.phase === 'hiding') {
+                    updateThirdPersonCamera();
+                    return;
+                }
+            }
+
+            // Player Movement
+            let moveForward = 0;
+            let moveRight = 0;
+            if (keys['w'] || keys['arrowup']) moveForward += 1;
+            if (keys['s'] || keys['arrowdown']) moveForward -= 1;
+            if (keys['d'] || keys['arrowright']) moveRight += 1;
+            if (keys['a'] || keys['arrowleft']) moveRight -= 1;
+
+            const sprinting = keys['shift'] && state.stamina > 2;
+            const speed = sprinting ? 9.5 : 5.8;
+
+            if (moveForward !== 0 || moveRight !== 0) {
+                const forwardX = -Math.sin(state.cameraYaw);
+                const forwardZ = -Math.cos(state.cameraYaw);
+                const rightX = Math.cos(state.cameraYaw);
+                const rightZ = -Math.sin(state.cameraYaw);
+
+                let dirX = forwardX * moveForward + rightX * moveRight;
+                let dirZ = forwardZ * moveForward + rightZ * moveRight;
+                const len = Math.hypot(dirX, dirZ) || 1;
+                dirX /= len;
+                dirZ /= len;
+
+                const nextX = player.x + dirX * speed * dt;
+                const nextZ = player.z + dirZ * speed * dt;
+
+                // Tree & Boulder collision (Bushes with noHitbox are passable)
+                let blocked = false;
+                for (const node of worldNodes) {
+                    if (node.noHitbox) continue;
+                    if (Math.hypot(nextX - node.x, nextZ - node.z) < node.radius + player.radius) {
+                        blocked = true;
+                        break;
+                    }
+                }
+
+                if (!blocked && Math.hypot(nextX, nextZ) < 134) {
+                    player.x = nextX;
+                    player.z = nextZ;
+                }
+
+                player.rotY = Math.atan2(dirX, dirZ);
+
+                const swing = Math.sin(performance.now() * 0.012) * 0.55;
+                player.mesh.userData.leftLeg.rotation.x = swing;
+                player.mesh.userData.rightLeg.rotation.x = -swing;
+            } else {
+                player.mesh.userData.leftLeg.rotation.x = 0;
+                player.mesh.userData.rightLeg.rotation.x = 0;
+            }
+
+            // Gravity & Jump
+            if (!player.grounded) {
+                player.vy -= 21 * dt;
+                player.y += player.vy * dt;
+                if (player.y <= 0) {
+                    player.y = 0;
+                    player.vy = 0;
+                    player.grounded = true;
+                }
+            }
+
+            player.mesh.position.set(player.x, player.y, player.z);
+            player.mesh.rotation.y = player.rotY;
+
+            // Survival Vitals (Classic Survival only)
+            if (state.gameMode !== 'hide_and_seek' && !state.godmode) {
+                state.hunger = Math.max(0, state.hunger - 0.35 * dt);
+                const distToCamp = Math.hypot(player.x, player.z);
+                if (distToCamp < 8) {
+                    state.warmth = Math.min(100, state.warmth + 6 * dt);
+                } else {
+                    state.warmth = Math.max(0, state.warmth - 0.5 * dt);
+                }
+                if (state.hunger <= 0 || state.warmth <= 0) {
+                    state.health = Math.max(0, state.health - 2.5 * dt);
+                }
+                updateHUD();
+            }
+
+            updateThirdPersonCamera();
+        }
+
+        function updateThirdPersonCamera() {
+            const camX = player.x + Math.sin(state.cameraYaw) * Math.cos(state.cameraPitch) * state.cameraDist;
+            const camY = player.y + 2.2 + Math.sin(state.cameraPitch) * state.cameraDist;
+            const camZ = player.z + Math.cos(state.cameraYaw) * Math.cos(state.cameraPitch) * state.cameraDist;
+            camera.position.set(camX, camY, camZ);
+            camera.lookAt(player.x, player.y + 1.8, player.z);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.1);
+            updateSimulation(dt);
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        window.onload = function () {
+            animate();
+        };
+    </script>
+</body>
+</html>
